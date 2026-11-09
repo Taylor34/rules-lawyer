@@ -1,8 +1,7 @@
-# 文件索引
+# 文件
 
 | 目錄 | 內容 |
 |---|---|
-| [rules/](rules/) | 規則文件 |
-| [guides/](guides/) | 使用與開發指南 |
+| [adr/](adr/) | 架構決策紀錄 |
 
-貢獻方式請見 [CONTRIBUTING.md](../CONTRIBUTING.md)。
+專案目的、目錄結構與開發規則見 [CLAUDE.md](../CLAUDE.md)。
