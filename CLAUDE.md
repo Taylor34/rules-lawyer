@@ -1,0 +1,79 @@
+# rules-lawyer
+
+## 目的
+
+在**有版本、有勘誤、需要組合多條規則**的文件裡，給出正確裁定，並附上引用來源。
+
+- 第一個語料是 Warhammer 40,000 11th edition 規則。語料可以替換：新增語料只需新增 corpus 設定，不改程式。
+- 本專案同時是 RAG 的實驗場：每個環節（切塊、embedding、索引、hybrid、rerank、生成）的取捨都要有實驗與量測數據支持，不憑感覺選。
+- 產品演進：純 LLM baseline → BM25 → 向量檢索 → hybrid + rerank + 版本過濾 → agentic RAG（多跳查詢）。每一版都用同一套評測集量測。
+- 最終以 MCP server 形式提供檢索能力，供其他 agent 呼叫。
+
+## 目錄
+
+```
+src/rules_lawyer/
+  ingest/        PDF 解析、切塊策略
+  retrieval/     embedding、BM25、hybrid、rerank、版本過濾
+  mcp_server/    MCP 薄殼，只呼叫 retrieval
+corpora/<名稱>/  語料設定（來源、版本、metadata 規則），不含語料本身
+eval/
+  dataset/       人工標註的評測集（受保護，見下方規則）
+  harness/       評測框架（recall@k 等）
+benchmarks/      向量檢索效能測試（大型公開資料集或合成向量）
+notebooks/       學習用筆記本，不要修改
+experiments/     每次實驗的設定與結果摘要
+docs/adr/        架構決策紀錄
+data/            語料與衍生資料，不進版控
+```
+
+目錄尚未全部建立，需要時依此結構新增。
+
+## 規則
+
+### 依賴方向
+
+- `mcp_server` 只能依賴 `retrieval`；`retrieval`、`ingest` 不得 import `mcp_server`。
+- 檢索邏輯一律寫在 `retrieval`，不要為了方便寫進 MCP tool handler。
+
+### 評測集保護
+
+- **不得建立、修改或刪除 `eval/dataset/` 下的任何檔案**，即使是修正格式或明顯錯誤。發現問題時回報，由人處理。
+- 原因：分數由評測集計算，改動評測集等於改動考卷，會讓所有實驗數據失去意義。
+- 評測答案記錄**原文位置**（文件、版本、頁碼、段落或字元範圍），不記 chunk ID。切塊策略會反覆更換，chunk ID 不穩定；評分時判斷檢索到的 chunk 是否覆蓋該範圍。
+
+### 語料與版權
+
+- 語料（規則書 PDF、數據卡等）一律放 `data/`，不得進版控，也不得貼進程式碼、測試或文件。
+- 測試需要範例文字時，使用自己撰寫的假資料。
+- 評測集只存位置與自己撰寫的題目，不存規則原文。
+
+### 實驗與決策
+
+- 主張要有數據支持。比較方案時，記錄比較對象、控制變因、評測集版本與結果。
+- 實驗結果寫入 `experiments/`；影響架構的選擇寫成 ADR 放 `docs/adr/`。
+- 不確定的地方直接說不確定，不要用推測補齊。
+
+## 開發環境
+
+- Windows + WSL2，以 Docker Compose 管理服務（pgvector、MCP server）。
+- GPU：RTX 2060 6GB VRAM。embedding（bge-m3）與 reranker 約各 1.1GB（fp16），本機 7–8B LLM 約 5GB，**三者無法同時常駐**。
+  - 模型推論需設定 `max_length` 等上限，避免長文本撐爆 VRAM。
+  - 新增需要 GPU 的元件時，先說明 VRAM 預算。
+
+## Git 工作流程
+
+- `main`：穩定版本，只從 `develop` 合併。
+- `develop`：開發主線。
+- 所有變更都從 `develop` 開分支，完成後發 PR 回 `develop`。
+  - 不得直接 commit 或 push 到 `main`、`develop`。
+  - 不得自行合併 PR，由人審查後合併。
+- 分支命名依任務指示；未指定時用 `<類型>/<簡述>`，類型同 commit 類型，例如 `feat/pdf-ingest`。
+- 一個分支只做一件事；PR 說明寫清楚改了什麼、怎麼驗證。
+
+## 慣例
+
+- 語言：Python 為主，套件名稱 `rules_lawyer`。
+- 文件與註解使用繁體中文，禁止簡體中文；程式碼識別字使用英文。
+- commit 訊息格式：`<類型>: <簡短說明>`，類型為 `feat`、`fix`、`docs`、`refactor`、`test`、`chore`。
+- 涉及特定模型、套件版本或工具現況時，先查證最新資訊。

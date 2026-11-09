@@ -1,0 +1,30 @@
+# 本機專用的 Claude 設定
+CLAUDE.local.md
+.claude/settings.local.json
+
+# 語料與衍生資料（版權，不得進版控）
+data/
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+dist/
+build/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.ipynb_checkpoints/
+
+# 環境變數與機密
+.env
+.env.*
+!.env.example
+
+# 系統與編輯器
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
