@@ -21,6 +21,7 @@ eval/
   dataset/       人工標註的評測集（受保護，見下方規則）
   harness/       評測框架（recall@k 等）
 benchmarks/      向量檢索效能測試（大型公開資料集或合成向量）
+scripts/         開發與維運用工具腳本，說明見 scripts/README.md
 notebooks/       學習用筆記本，不要修改
 experiments/     每次實驗的設定與結果摘要
 docs/            文件；index.html 由 index.py 自動產生，規則見 docs/CLAUDE.md
