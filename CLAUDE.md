@@ -23,7 +23,8 @@ eval/
 benchmarks/      向量檢索效能測試（大型公開資料集或合成向量）
 notebooks/       學習用筆記本，不要修改
 experiments/     每次實驗的設定與結果摘要
-docs/adr/        架構決策紀錄
+docs/            文件；index.html 由 index.py 自動產生，規則見 docs/CLAUDE.md
+  adr/           架構決策紀錄
 data/            語料與衍生資料，不進版控
 ```
 

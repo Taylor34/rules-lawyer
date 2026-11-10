@@ -4,5 +4,18 @@
       "Edit(eval/dataset/**)",
       "Write(eval/dataset/**)"
     ]
+  },
+  "hooks": {
+    "PostToolUse": [
+      {
+        "matcher": "Write|Edit",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 \"$CLAUDE_PROJECT_DIR/docs/index.py\" --hook"
+          }
+        ]
+      }
+    ]
   }
 }
