@@ -2,8 +2,9 @@
 
 rules-lawyer 的專案文件。用瀏覽器開啟 [index.html](index.html) 可搜尋、瀏覽所有文件。
 
-| 目錄 | 內容 |
+| 文件或目錄 | 內容 |
 |---|---|
+| [plan.md](plan.md) | 開發計畫：10 個工作天的時程、milestone check、任務清單 |
 | [adr/](adr/README.md) | 架構決策紀錄 |
 
 專案目的、目錄結構與開發規則見 [CLAUDE.md](../CLAUDE.md)；docs/ 的撰寫與索引規則見 [docs/CLAUDE.md](CLAUDE.md)。
