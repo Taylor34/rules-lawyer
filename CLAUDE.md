@@ -69,12 +69,16 @@ data/            語料與衍生資料，不進版控
 - 所有變更都從 `develop` 開分支，完成後發 PR 回 `develop`。
   - 不得直接 commit 或 push 到 `main`、`develop`。
   - 不得自行合併 PR，由人審查後合併。
-- 分支命名依任務指示；未指定時用 `<類型>/<簡述>`，類型同 commit 類型，例如 `feat/pdf-ingest`。
-- 一個分支只做一件事；PR 說明寫清楚改了什麼、怎麼驗證。
+- 分支命名：`<類型>/<gid>-<簡述>`，類型同 commit 類型，`<gid>` 是對應 Asana 任務的 GID，`<簡述>` 用小寫英文加連字號。
+  - 例如 `feat/1209876543210123-pdf-ingest`。
+  - 沒有對應 Asana 任務時（例如專案初期的設定調整）省略 GID：`<類型>/<簡述>`，例如 `docs/branch-naming`。
+- 一個分支只做一件事；PR 說明寫清楚改了什麼、怎麼驗證，並附上對應 Asana 任務的連結。
+- 原因：分支與 commit 要能追溯到 Asana 任務，才能從 git 歷史反查每張任務改了哪些檔案、rework 幾次、最終 diff 多大。
 
 ## 慣例
 
 - 語言：Python 為主，套件名稱 `rules_lawyer`。
 - 文件與註解使用繁體中文，禁止簡體中文；程式碼識別字使用英文。
 - commit 訊息格式：`<類型>: <簡短說明>`，類型為 `feat`、`fix`、`docs`、`refactor`、`test`、`chore`。
+  - 有對應 Asana 任務時，訊息結尾加 trailer `Asana-Task: <gid>`（與其他 trailer 放在同一段，例如 `Co-Authored-By`）。
 - 涉及特定模型、套件版本或工具現況時，先查證最新資訊。

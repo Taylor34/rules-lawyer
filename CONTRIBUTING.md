@@ -11,6 +11,6 @@
 
 ## 快速摘要
 
-1. 從 `develop` 開分支，不直接 commit 到 `main` 或 `develop`。
+1. 從 `develop` 開分支，不直接 commit 到 `main` 或 `develop`。分支命名 `<類型>/<gid>-<簡述>`，commit 加 `Asana-Task: <gid>` trailer。
 2. 完成後發 PR 到 `develop`，由人審查後合併。
 3. 不修改 `eval/dataset/`，語料不進版控。
