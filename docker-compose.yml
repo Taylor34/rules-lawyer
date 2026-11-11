@@ -1,0 +1,34 @@
+# 本機開發用服務。連接埠與密碼由 .env 設定（複製 .env.example 為 .env 後修改）。
+#   啟動：docker compose up -d
+#   狀態：docker compose ps（STATUS 顯示 healthy 才算就緒）
+
+name: rules-lawyer
+
+services:
+  pgvector:
+    # 固定 pgvector 與 PostgreSQL 主版本；升級時改這裡並重新驗證。
+    image: pgvector/pgvector:0.8.7-pg18-trixie
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-rules_lawyer}
+      POSTGRES_DB: ${POSTGRES_DB:-rules_lawyer}
+      # 未設定時直接失敗，避免用預設密碼啟動。
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?請在 .env 設定 POSTGRES_PASSWORD}
+    ports:
+      # 只綁 127.0.0.1，不對外開放。
+      - "127.0.0.1:${PGVECTOR_PORT:-5432}:5432"
+    volumes:
+      # PostgreSQL 18 起，image 的 PGDATA 在 /var/lib/postgresql/18/docker，
+      # volume 掛在上一層 /var/lib/postgresql（掛在 .../data 會無法啟動）。
+      - pgvector-data:/var/lib/postgresql
+    healthcheck:
+      # 用容器內的變數，確認以實際設定的使用者與資料庫可連線。
+      test: ["CMD-SHELL", "pg_isready -U \"$${POSTGRES_USER}\" -d \"$${POSTGRES_DB}\""]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
+      start_interval: 1s
+
+volumes:
+  pgvector-data:
