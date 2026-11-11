@@ -59,7 +59,8 @@ data/            語料與衍生資料，不進版控
 ## 開發環境
 
 - Windows + WSL2，以 Docker Compose 管理服務（pgvector、MCP server）。
-- GPU：RTX 2060 6GB VRAM。embedding（bge-m3）與 reranker 約各 1.1GB（fp16），本機 7–8B LLM 約 5GB，**三者無法同時常駐**。
+- GPU：RTX 3060 12GB VRAM。embedding（bge-m3）與 reranker 約各 1.1GB（fp16），本機 7–8B LLM 約 5GB，合計約 7GB。這是估計值，能否三者同時常駐尚未實測，以 T16 的實測為準。
+  - WSL 使用 Windows 端的 NVIDIA 驅動（`nvidia-smi` 在 `/usr/lib/wsl/lib/`）。**不得在 WSL 內安裝 Linux NVIDIA 驅動**（例如 `nvidia-utils`、`cuda-drivers`）。
   - 模型推論需設定 `max_length` 等上限，避免長文本撐爆 VRAM。
   - 新增需要 GPU 的元件時，先說明 VRAM 預算。
 

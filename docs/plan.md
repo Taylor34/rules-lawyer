@@ -93,7 +93,7 @@ FAIL 時任務會退回 To Do。若仍指派給 bot，handler 會接手改掉人
 | 5 | 手做比例 | 中強度。「人與 agent 各寫一次」**待決，C2 前決定** |
 | 6 | Asana 上傳粒度 | D1–6 的任務完整建立；D7–10 先建粗粒度任務，C3 時細化；check 建成 milestone |
 | 7 | 執行環境 | 全部放在 WSL：repo 放在 WSL 的檔案系統內（不放 `/mnt/c/`）；人與 pipeline 各用一份 clone |
-| 8 | bot 的 git 身分 | pipeline 那份 clone 設 repo 層級的 `user.name`／`user.email`，email 用假的。push 與 PR 仍用使用者的 GitHub 帳號 |
+| 8 | bot 的 git 身分 | bot 有自己的 GitHub 帳號 Spark-of-Taylor（rules-lawyer 的 write collaborator），pipeline 專用。pipeline 那份 clone 設 repo 層級的 `user.name`／`user.email`（該帳號的 noreply email），push 與 PR 都用 bot 帳號。token 用 classic token（`repo`、`workflow`），因為 fine-grained token 不支援 collaborator 的 repo（2026-11-11 修訂） |
 | 9 | pipeline 原始碼 | 不放 git 公開，面試時展示與討論；用 rules-lawyer 專案 demo，確認不含前公司的內部細節 |
 
 ### 3.1 保留彈性的設計
@@ -204,9 +204,9 @@ FAIL 時任務會退回 To Do。若仍指派給 bot，handler 會接手改掉人
 | C1 | 🧠 | Milestone check #1 | — | 11/12 | 0.5h | 依 4.2 記錄；另由人做一次修改受保護路徑的 PR，確認 T04 會擋 |
 
 **T00 說明**
-- WSL 內有兩份 clone：`~/rules-lawyer` 給人用；`~/rules-lawyer-bot` 給 pipeline 用，並設好 bot 的 git 身分。
-- claude、gh、Asana MCP 授權、PAT、uv、Docker、NVIDIA 驅動都可用，`nvidia-smi` 與 `docker run hello-world` 成功。
-- `.wslconfig` 設 `vmIdleTimeout=-1`；Mac 用金鑰 SSH 登入 WSL。
+- WSL 內有兩份 clone：`~/rules-lawyer` 給人用；`~/rules-lawyer-bot` 給 pipeline 用，並設好 bot 的 git 身分與 credential（見決策 #8）。
+- claude、gh、Asana MCP 授權、PAT、uv、Docker、NVIDIA 驅動（Windows 端）都可用，`nvidia-smi` 與 `docker run hello-world` 成功。
+- `.wslconfig` 設 `vmIdleTimeout=-1`；Windows 插電時不自動睡眠。
 - PR #3–#5 已合併。
 - pipeline 的預算上限調低（例如 handler 10、verifier 5 美元，冒煙測試後依實測調整）。
 - `.claude/settings.json` 的 deny 規則加入 `tests/golden/**`、`notebooks/**`（由人修改）。
@@ -347,4 +347,5 @@ T44 的故障範例：修改測試讓它通過、把 golden 輸出寫死、修�
 | agentic | 新增三組 agent 對照（T40），取代 query rewriting；新增 pipeline 設計 ADR 與故障注入；行為數據加入漏放與誤退欄位 |
 | 驗收條件 | 任務卡模板加上分支規則、verifier 必須實際執行、`gh pr checks`、禁止事項；T04 改為可單元測試的檢查腳本；T27（embedding）分 CI 與本機測試 |
 | 手寫定位 | 手寫用來理解、正式版包裝 library；golden 改用 library 輸出加手算例子（2026-11-11） |
+| 環境現況 | 決策 #8 改為 bot 有自己的 GitHub 帳號；T00 拿掉 Mac 金鑰 SSH（保留手動密碼登入），改為 Windows 插電不睡眠；GPU 更正為 RTX 3060 12GB（見 CLAUDE.md）（2026-11-11） |
 | 其他 | 技術選型由人決定；人寫的程式依 2.4 驗收；GPU 規則；語料外洩防護；任務表加工時欄；1 週 demo 正式日期改為 D6 |
