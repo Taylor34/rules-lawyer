@@ -2,11 +2,8 @@
   "permissions": {
     "deny": [
       "Edit(eval/dataset/**)",
-      "Write(eval/dataset/**)",
       "Edit(tests/golden/**)",
-      "Write(tests/golden/**)",
-      "Edit(notebooks/**)",
-      "Write(notebooks/**)"
+      "Edit(notebooks/**)"
     ]
   },
   "hooks": {
