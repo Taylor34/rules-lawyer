@@ -82,3 +82,98 @@ HTTP 錯誤時會印出狀態碼與回應摘要（不含 token），並以非 0 
   - 專案的區段：改名或新增。
   - workspace 層級的 tag：新增。tag 屬於 workspace，不限於單一專案。
 - 不會刪除任何物件，也不會動任務。
+
+## asana_create_tasks.py
+
+### 用途
+
+依開發計畫（`docs/plan.md` v1.1 第 5 節）在 Asana 專案建立任務：T00–T45 與 C1–C5 milestone，共 51 張。每張任務會設定名稱、說明、到期日、tag、區段（To Do）、指派與 dependency。
+
+- tag：agent、hands-on、decision、review（milestone 用 decision）。
+- 指派：人的任務與 milestone 指派給 `--assign-to`。
+- **🤖（agent）任務一律不指派。** pipeline 只接「指派給 bot」的任務，而且不看 dependency；agent 任務要由人在前置任務完成、確認可以開跑時，再手動指派給 bot。
+- dependency：依資料中的前置任務設定。
+
+任務資料集中在腳本的「任務資料」區塊（`add(...)` 呼叫），與程式邏輯分開。資料對應 `docs/plan.md` v1.1；plan 改版時要同步更新該區塊。
+
+### 前置條件
+
+- Python 3（只用標準函式庫）。
+- Asana PAT（bot 帳號 Taylor_bot），來源依序為：
+  1. 環境變數 `ASANA_PAT`
+  2. `~/.asana-pipeline/.env` 的 `ASANA_PAT=` 一行
+  - 設定方式見 `asana_setup.py` 一節；token 只存在記憶體中的 Authorization 標頭，不會被輸出、寫檔或放進指令列參數。
+- 專案已有 `To Do` 區段，workspace 已有 `agent`、`hands-on`、`decision`、`review` 四個 tag。**先執行 `scripts/asana_setup.py`** 建立。腳本依名稱查出這些 GID，找不到就報錯並結束，不會建立任何任務。
+- workspace 從專案資料查出，不需另外指定。
+
+### 用法與參數
+
+```sh
+python3 -I scripts/asana_create_tasks.py [--project <GID>] [--assign-to <user GID 或 email>] \
+    [--gids-out <路徑>] [--dry-run]
+```
+
+| 參數 | 說明 |
+|---|---|
+| `--project <GID>` | 目標專案 GID。預設為 rules-lawyer 專案 `1220196655459846`。 |
+| `--assign-to <user GID 或 email>` | 人的任務與 milestone 的指派對象。預設為 Taylor `1220196927621449`。腳本會先查該使用者是否存在，查不到就結束。agent 任務不受此參數影響（一律不指派）。 |
+| `--gids-out <路徑>` | 另存「編號 → GID」JSON。建議放 `data/`（不進版控），例如 `data/asana_task_gids.json`。上層目錄不存在時會建立。dry-run 時不寫檔。不指定就只印到 stdout。 |
+| `--dry-run` | 只讀取 API，列出會建立的任務與 dependency，不寫入。 |
+
+範例：
+
+```sh
+# 先 dry-run，確認會建立哪些任務
+python3 -I scripts/asana_create_tasks.py --dry-run
+
+# 實際執行
+python3 -I scripts/asana_create_tasks.py
+
+# 指定專案與指派對象（GID 或 email 皆可）
+python3 -I scripts/asana_create_tasks.py --project 1234567890123456 --assign-to someone@example.com
+
+# 同時把「編號 → GID」存成檔案
+python3 -I scripts/asana_create_tasks.py --gids-out data/asana_task_gids.json
+```
+
+### 冪等行為
+
+可重跑，已存在的不會重做。
+
+- 任務：以編號前綴（名稱第一個空白前的字串，例如 `T00`、`C1`）判斷。專案內已有同前綴的任務（含已完成的）就略過，**不會更新其內容**。
+- dependency：只對本次新建的任務設定。已存在的任務不會被讀取或修改 dependency。
+  - 注意：若新建的任務 dependency 設定失敗（腳本會印出並以非 0 結束），重跑時該任務已被視為存在，不會自動補設，需在 Asana 上手動補。
+- 建立或設定單一任務失敗時，會印出錯誤並繼續處理其他任務，最後以非 0 結束。
+- 專案內有不在資料中的任務（例如手動新增的）時，會被忽略，不影響結果。
+
+### 輸出說明
+
+依序輸出：
+
+- 目前 token 身分、專案與 workspace、指派對象、`To Do` 區段與四個 tag 的 GID。
+- 逐張任務的結果：
+  - `已存在，略過`：Asana 上已有同編號的任務，未做任何事。
+  - `已建立`：新建（dry-run 時顯示 `會建立`，並列出 tag、到期日、指派方式與前置任務）。
+  - `建立失敗`：HTTP 錯誤，附狀態碼與回應摘要（不含 token）。
+- dependency 的設定結果（只涵蓋本次新建的任務）。
+- 摘要：`結果：已建立 N 張，已存在略過 M 張，建立失敗 K 張，dependency 失敗 J 張`。dry-run 時 N 為「會建立」的張數，並標註未寫入。全部已存在時 N 為 0。
+- `編號 → GID`：列出計畫內每個編號對應的 GID（dry-run 時，尚未建立的顯示 `(dry-run)`；建立失敗的顯示 `（未建立）`）。給 `--gids-out` 時另存成 JSON 檔，並印出路徑。
+
+結束碼：有建立失敗或 dependency 失敗時為 1；連線或 API 錯誤時為非 0；其餘為 0。
+
+### 要新增或細化任務時改哪裡
+
+改腳本內「任務資料」區塊（檔案上半部，標有 `任務資料` 的註解之後），不必動「程式邏輯」區塊：
+
+- 新增任務：加一行 `add(編號, 類型, 名稱, 到期日, 工時, 目標, deps=..., accept=...)`。欄位說明在該區塊開頭的註解。
+- 細化 D7–10 的粗粒度任務（C3 時）：把 `COARSE` 迴圈裡該編號的項目移出，改寫成獨立的 `add(...)`，補上 `goal`、`deps`、`accept`、`tech`、`out`。
+- 共用的分支與 PR 規則、禁止事項、milestone 檢查項分別在 `BRANCH_PR`、`FORBID`、`CHECK`。
+- 限制：已存在於 Asana 的任務不會被更新。改資料只影響「尚未建立」的任務；已建立的任務（例如 D7–10 的粗粒度任務）要細化，請直接在 Asana 上改，或先在 Asana 刪除該任務再重跑本腳本（注意刪除會丟失評論與紀錄）。
+
+### 會改動的 Asana 物件
+
+- 讀取：目前 token 身分、專案、指派對象、專案的區段、workspace 的 tag、專案內的任務清單。
+- 寫入（僅在缺少時，dry-run 不寫）：
+  - 專案內的任務：新增（含說明、到期日、tag、區段、指派；milestone 任務類型為 milestone）。
+  - 新建任務的 dependency：新增。
+- 不會建立區段或 tag（缺少時報錯，請用 `asana_setup.py`），不會修改或刪除任何既有物件。
