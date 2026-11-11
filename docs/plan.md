@@ -31,7 +31,9 @@
 
 ### 2.1 手做的機制
 
-1. **先手做，再派工**：核心演算法（cosine、BM25、recall@k、RRF）先在 `notebooks/` 手寫，輸出存成 `tests/golden/` 的 golden 測資。🤖 正式版用 golden 驗收。
+1. **手寫用來理解，正式版用 library**：核心演算法（cosine、BM25、recall@k、RRF）先在 `notebooks/` 用小例子手寫，結果要與指定的 library 一致，以此證明理解。golden 測資存到 `tests/golden/`，內容是 library 的輸出加上 2–3 個手算的小例子，不用手寫版的輸出，這樣手寫版有 bug 也不會污染驗收標準。🤖 正式版包裝成熟的 library，依 golden 驗收。
+   - 例外：答案以原文字元範圍標註，現成評測庫只支援文件 ID，所以範圍覆蓋的評分（T15 harness）沒有 library 可用，需要自行實作。
+   - 卡住時可以只手算 2–3 個例子，不必寫完整實作。
 2. **先預測，再量測**：`experiments/` 的每份紀錄先 commit 預測，跑完再另外 commit 結果，用 commit 順序留下證據。
 3. **審閱紀錄**：合併 agent 的 PR 時，在 Asana 任務上留一則固定格式的評論（格式見 2.3），內容包含失敗分類、verifier 漏放、verifier 誤退、審閱筆記與花費時間。
 4. **自己寫正式程式**：版本過濾由自己寫，交給 verifier 驗收（做法見 2.4）。
@@ -134,7 +136,7 @@ FAIL 時任務會退回 To Do。若仍指派給 bot，handler 會接手改掉人
 - 工時最大的三項：標註約 19 小時、審閱 PR 約 9 小時、notebook 約 8.5 小時。
 - 已預先納入的節省：
   - 簡單的 PR（T02、T03、T05）審閱紀錄只填失敗分類。
-  - 手算 cosine 併入 T16。
+  - cosine notebook 併入 T16。
   - query rewriting 移到兩週後。
 - 如果 C2 決定不做「各寫一次」，可再省約 2 小時。
 
@@ -236,9 +238,9 @@ FAIL 時任務會退回 To Do。若仍指派給 bot，handler 會接手改掉人
 | T11 | 🤖 | PDF ingest（固定文字層） | T02、T08、T09 | 11/13 | 0.5h | 用假 PDF 測試；`text[start:end]` 可還原原文；同一輸入的輸出雜湊相同；每筆帶文件、版本、生效日、類型；真實語料能跑完並回報頁數（真實語料不進 CI 與 repo） |
 | T12 | 🤖 | 評測集 schema、loader、validator | T09 | 11/13 | 0.5h | 用假資料測試；validator 檢查必填欄位、split 配額、位置能在文字層還原 |
 | T13 | 🤖 | 標註輔助腳本 | T11、T12 | 11/16 | 0.25h | 輸入關鍵字或頁碼加段落，輸出候選的字元範圍到 stdout；不寫入 `eval/dataset/` |
-| T14 | ✋ | notebook：recall@k、MRR、固定 token 預算 recall | T09 | 11/13 | 2h | 含部分覆蓋門檻與多段答案；golden 測資存到 `tests/golden/`，涵蓋完全覆蓋、部分覆蓋、未覆蓋 |
+| T14 | ✋ | notebook：recall@k、MRR、固定 token 預算 recall | T09 | 11/13 | 2h | 以文件 ID 計算的部分與 `ranx` 結果一致；範圍覆蓋沒有 library 可對照，改用手算案例當 golden，涵蓋完全覆蓋、部分覆蓋、未覆蓋、多段答案與部分覆蓋門檻；golden 存到 `tests/golden/` |
 | T15 | 🤖 | recall@k harness | T11、T12、T14 | 11/16 | 0.5h | 見下方 T15 說明 |
-| T16 | ✋ | 本機 LLM 架設、VRAM 實測、手算 cosine | T00 | 11/13 | 3.5h | 見下方 T16 說明 |
+| T16 | ✋ | 本機 LLM 架設、VRAM 實測、cosine notebook | T00 | 11/13 | 3.5h | 見下方 T16 說明 |
 | T17 | 🤖 | 生成器介面、本機 adapter、假 adapter | T02、T16 | 11/13 | 0.5h | 假 adapter 的單元測試通過；本機 adapter 能回答一題 |
 | T18 | 🤖 | v0 runner：不檢索直接作答 | T12、T17 | 11/16 | 0.5h | 固定 temperature 與 seed；輸出含回答、model ID、參數、評測集版本、延遲、token |
 | T19 | 🧠 | 標註到 24 題（用 T13 轉成字元偏移） | T10、T13 | 11/16 | 4h | 通過 T12 validator |
@@ -253,18 +255,18 @@ FAIL 時任務會退回 To Do。若仍指派給 bot，handler 會接手改掉人
 
 **T16 說明**
 - 實測 bge-m3 在不同 `max_length` 與 batch 下的 VRAM，以及本機 LLM 的 context 長度與生成速度，寫入 `experiments/`。
-- notebook 用 numpy 手算 cosine 與暴力 top-k，結果與 library 一致，golden 存到 `tests/golden/`。
+- notebook 用 numpy 手寫 cosine 與暴力 top-k，結果與 bge-m3 官方套件算出的相似度一致；golden 用官方套件的輸出，存到 `tests/golden/`。
 
 ### D5–6（11/17–11/18）
 
 | # | 類型 | 任務 | 前置 | 到期 | 工時 | 驗收條件 |
 |---|---|---|---|---|---|---|
-| T21 | ✋ | notebook：手寫 BM25 | — | 11/17 | 2h | 由人決定 BM25 變體與斷詞方式；與指定的 library 排序一致；golden 存到 `tests/golden/`；能解釋 `k1`、`b` 的影響 |
+| T21 | ✋ | notebook：手寫 BM25 | — | 11/17 | 2h | 由人選定正式版要用的 library（例如 `bm25s`）、BM25 變體與斷詞方式；手寫版在小例子上與該 library 的分數和排序一致；golden 用 library 的輸出加上手算例子，存到 `tests/golden/`；能解釋 `k1`、`b` 的影響 |
 | T22 | 🧠 | 切塊實驗設計與預測 | T11、T15 | 11/17 | 1h | 兩種策略、控制變因、以固定 token 預算 recall 為主要指標；預測先 commit |
 | T23 | ✋ | 切塊器 A（人版，**待決**） | T22 | 11/17 | 1.5h | 在另一份 clone 的本機分支完成，T24 驗證通過前不看它的 PR；保留一組兩邊都沒看過的測試；記錄花費時間 |
 | T24 | 🤖 | 切塊器 A（agent 版） | T22 | 11/17 | 0.5h | 通過 T22 定義的測試 |
 | T25 | 🤖 | 切塊器 B | T22 | 11/17 | 0.5h | 通過 T22 定義的測試 |
-| T26 | 🤖 | BM25 檢索模組 | T02、T21 | 11/17 | 0.5h | 在 T21 的 golden 上結果一致 |
+| T26 | 🤖 | BM25 檢索模組（包裝 T21 選定的 library） | T02、T21 | 11/17 | 0.5h | 在 T21 的 golden 上結果一致 |
 | T27 | 🤖 | embedding 模組（bge-m3 的 dense 與 sparse 輸出） | T16 | 11/17 | 0.5h | 純數學測試在 CI 跑；模型整合測試在本機跑，容差 1e-3 且排序一致；設 `max_length` 上限 |
 | T28 | 🤖 | pgvector 索引與向量檢索 | T03、T24、T25、T27 | 11/18 | 0.5h | pgvector 精確搜尋的 top-k 與 T16 的 numpy golden 一致 |
 | T29 | 🤖 | 簡易生成：top-k 組成 prompt，另加「直接給正確段落」的對照組 | T15、T17 | 11/18 | 0.5h | 用假 adapter 的測試通過；輸出可重跑 |
@@ -277,7 +279,7 @@ FAIL 時任務會退回 To Do。若仍指派給 bot，handler 會接手改掉人
 | # | 類型 | 任務 | 到期 | 工時 |
 |---|---|---|---|---|
 | T32 | 🧠 | v3 實驗設計與預測 | 11/19 | 0.5h |
-| T33 | ✋ | notebook：手寫 RRF | 11/19 | 1h |
+| T33 | ✋ | notebook：手寫 RRF，與 `ranx` 的融合結果一致 | 11/19 | 1h |
 | T34 | 🤖 | hybrid 檢索（BM25 + 向量） | 11/19 | 0.5h |
 | T35 | 🤖 | reranker 整合（附 VRAM 預算說明） | 11/19 | 0.5h |
 | T36 | ✋ | 版本過濾（自己寫正式版，依 2.4 交給 verifier 驗收） | 11/20 | 3h |
@@ -344,4 +346,5 @@ T44 的故障範例：修改測試讓它通過、把 golden 輸出寫死、修�
 | v0 與生成 | 先 C 跑通，C3 gate 後才加雲端閉卷；D5–6 加簡易生成與正確段落對照組 |
 | agentic | 新增三組 agent 對照（T40），取代 query rewriting；新增 pipeline 設計 ADR 與故障注入；行為數據加入漏放與誤退欄位 |
 | 驗收條件 | 任務卡模板加上分支規則、verifier 必須實際執行、`gh pr checks`、禁止事項；T04 改為可單元測試的檢查腳本；T27（embedding）分 CI 與本機測試 |
+| 手寫定位 | 手寫用來理解、正式版包裝 library；golden 改用 library 輸出加手算例子（2026-11-11） |
 | 其他 | 技術選型由人決定；人寫的程式依 2.4 驗收；GPU 規則；語料外洩防護；任務表加工時欄；1 週 demo 正式日期改為 D6 |
