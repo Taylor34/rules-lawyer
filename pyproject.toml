@@ -3,7 +3,10 @@ name = "rules-lawyer"
 version = "0.1.0"
 description = "在有版本、有勘誤的規則文件中給出附引用的裁定（RAG 實驗場）"
 requires-python = ">=3.14,<3.15"
-dependencies = []
+dependencies = [
+  # 文字層解析器，版本固定，理由見 docs/adr/0001-eval-dataset-format.md
+  "pymupdf==2.1",
+]
 
 [dependency-groups]
 dev = [
