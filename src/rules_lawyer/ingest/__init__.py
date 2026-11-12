@@ -1,0 +1,37 @@
+"""ingest：把語料來源抽成固定、可稽核的文字層。
+
+- PDF（core rules、勘誤）：`pdf.py`，抽取方式 `pdf-text-v1`。
+- Wahapedia 匯出 CSV（datasheet）：`psv.py` 解析、`wahapedia.py` 排版，renderer `datasheet-text-v1`。
+- 文字層與紀錄的格式、在 data/ 的存放方式：`textlayer.py`。
+- 依語料設定整批執行：`python -m rules_lawyer.ingest --corpus corpora/<名稱>/corpus.toml`。
+
+格式依 docs/adr/0001-eval-dataset-format.md 第 1、2 節。
+
+讀取已經抽好的文字層（評測集 validator、標註工具用）：
+
+    from rules_lawyer.ingest import read_text_layer
+
+    layer = read_text_layer(Path("data/w40k/text"), "gw:core-rules:11th@2026-06-01")
+    layer.text[start:end]      # 位置的原文
+    layer.record["pages"]      # 逐頁的 page、start、end
+"""
+
+from .textlayer import (
+    TextLayer,
+    TextLayerError,
+    iter_records,
+    read_text_layer,
+    text_layer_paths,
+    text_sha256,
+    write_text_layer,
+)
+
+__all__ = [
+    "TextLayer",
+    "TextLayerError",
+    "iter_records",
+    "read_text_layer",
+    "text_layer_paths",
+    "text_sha256",
+    "write_text_layer",
+]

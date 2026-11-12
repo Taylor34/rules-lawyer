@@ -4,7 +4,7 @@ Warhammer 40,000 語料的設定與盤點（T07，2026-11-12）。語料本身�
 
 | 檔案 | 內容 |
 |---|---|
-| `corpus.toml` | 語料設定草案：每份文件的來源、版本、生效日、角色（primary／distractor）、路徑、sha256 |
+| `corpus.toml` | 語料設定：每份文件的來源、版本、生效日、角色（primary／distractor）、路徑、sha256。ingest 依它抽取文字層 |
 | `SHA256SUMS` | `data/w40k/` 下所有語料檔的 sha256（`sha256sum -c` 格式） |
 | `snapshots/*.json` | Wahapedia 快照的 manifest 副本：逐檔 URL、大小、sha256、列數 |
 
@@ -37,6 +37,18 @@ cd data/w40k && sha256sum -c ../../corpora/w40k/SHA256SUMS
 ```
 
 官方 PDF 沒有下載腳本，URL 記在 `corpus.toml` 的 `source_url`。10th Core Rules 只能從 T07 的 Asana 附件取得。
+
+## 抽取文字層
+
+```sh
+# 在 repo 根目錄執行；只讀 data/w40k/ 裡已有的檔案，不下載
+uv run python -m rules_lawyer.ingest --corpus corpora/w40k/corpus.toml
+```
+
+- 輸出到 `data/w40k/text/`：每份文件一個文字層（`.txt`）與一筆紀錄（`.json`），路徑是文件 ID 的 `:` 換成 `/`，例如 `gw/core-rules/11th@2026-06-01.txt`、`wahapedia/11th/<datasheet_id>@20261030T221916.txt`。格式見 `src/rules_lawyer/ingest/textlayer.py` 開頭的說明。
+- 終端機只印統計（頁數、字元數、雜湊、datasheet 數與陣營數），不含語料原文。
+- 來源檔的 sha256、頁數、datasheet 數與 `corpus.toml`、`snapshots/*.json` 不符時會報錯並停止。
+- 三份 PDF 的字元數與文字 sha256 要與 [ADR-0001](../../docs/adr/0001-eval-dataset-format.md) 第 1 節的表相同。
 
 ## 授權
 

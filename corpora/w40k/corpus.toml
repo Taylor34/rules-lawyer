@@ -1,6 +1,7 @@
 # Warhammer 40,000 語料設定（草案）
 #
-# 狀態：草案（T07）。文件 ID 格式已由 ADR-0001 定案（見下方 id 的說明）；其餘欄位名稱待 T11（ingest）定案後調整。
+# 狀態：T07 起草，T11（ingest）沿用，欄位名稱沒有更動。文件 ID 格式依 ADR-0001（見下方 id 的說明）。
+# ingest 讀哪些欄位、哪些欄位用來核對來源檔，見 src/rules_lawyer/ingest/corpus.py。
 # 本檔只記錄語料「在哪裡、是哪一版」，不含語料本身。語料放在 data_root 下，不進版控。
 # 檔案完整性：在 repo 根目錄執行 `cd data/w40k && sha256sum -c ../../corpora/w40k/SHA256SUMS`。
 # 選 TOML 而不是 YAML：Python 標準函式庫有 tomllib，讀設定不需要新增依賴。
