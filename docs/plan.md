@@ -235,7 +235,7 @@ FAIL 時任務會退回 To Do。若仍指派給 bot，handler 會接手改掉人
 | # | 類型 | 任務 | 前置 | 到期 | 工時 | 驗收條件 |
 |---|---|---|---|---|---|---|
 | T06 | 🤖 | pipeline 行為數據匯出腳本 | T02 | 11/13 | 0.5h | 用假的評論與 log 當測資；依 2.3 計算全部 FAIL 次數、讀取審閱紀錄評論、清除姓名與 email；輸出 `experiments/pipeline-log/*.jsonl`；README 同步更新 |
-| T11 | 🤖 | PDF ingest（固定文字層） | T02、T08、T09 | 11/13 | 0.5h | 用假 PDF 測試；`text[start:end]` 可還原原文；同一輸入的輸出雜湊相同；每筆帶文件、版本、生效日、類型；真實語料能跑完並回報頁數（真實語料不進 CI 與 repo） |
+| T11 | 🤖 | ingest：PDF 與 Wahapedia CSV 的固定文字層 | T02、T07、T08、T09 | 11/13 | 0.75h | 見下方 T11 說明 |
 | T12 | 🤖 | 評測集 schema、loader、validator | T09 | 11/13 | 0.5h | 用假資料測試；validator 檢查必填欄位、split 配額、位置能在文字層還原 |
 | T13 | 🤖 | 標註輔助腳本 | T11、T12 | 11/16 | 0.25h | 輸入關鍵字或頁碼加段落，輸出候選的字元範圍到 stdout；不寫入 `eval/dataset/` |
 | T14 | ✋ | notebook：recall@k、MRR、固定 token 預算 recall | T09 | 11/13 | 2h | 以文件 ID 計算的部分與 `ranx` 結果一致；範圍覆蓋沒有 library 可對照，改用手算案例當 golden，涵蓋完全覆蓋、部分覆蓋、未覆蓋、多段答案與部分覆蓋門檻；golden 存到 `tests/golden/` |
@@ -246,6 +246,19 @@ FAIL 時任務會退回 To Do。若仍指派給 bot，handler 會接手改掉人
 | T19 | 🧠 | 標註到 24 題（用 T13 轉成字元偏移） | T10、T13 | 11/16 | 4h | 通過 T12 validator |
 | T20 | 🧠 | v0 盲測評分與 failure case 整理 | T18、T19 | 11/16 | 1.5h | 只評 dev 題；每題標為答對／答錯／用錯版本／拒答／虛構規則 |
 | C2 | 🧠 | Milestone check #2 | — | 11/16 | 0.5h | 依 4.2 記錄；用實際工時重估；**決定「各寫一次」** |
+
+**T11 說明**：語料分成兩個來源，決策見 T07 的 Asana 評論（2026-11-12）。core rules 用官方 PDF，datasheet 用 Wahapedia 的匯出 CSV。
+- PDF：解析器依 T08 的選定；用自製的假 PDF 測試；跑真實語料時回報頁數。
+- CSV：
+  - 一張 datasheet 轉成一份文件，ID 為 `wahapedia:<edition>:<datasheet_id>`。
+  - 版本取自 `Last_update.csv`，metadata 標 `source_type: unofficial`。
+  - 用自製的假 CSV 測試，涵蓋多檔以 ID 連結、欄位內換行或 `|`、BOM。
+  - 跑真實語料時，依版本（11th、10th）回報 datasheet 數與陣營數。
+  - 轉成文字的排版由 handler 在 PR 備註列出替代方案。
+- 兩種來源共同的要求：
+  - `text[start:end]` 可還原原文；同一輸入的輸出雜湊相同。
+  - 每筆都帶文件、版本、生效日、類型、來源；CSV 另外帶來源 sha256 與 renderer 版本。
+- 只讀 `data/` 裡 T07 下載的快照，不自行下載。真實語料不進 CI 與 repo。
 
 **T15 說明**
 - 結果與 T14 的 golden 一致。
