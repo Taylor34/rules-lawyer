@@ -56,7 +56,7 @@ Tnn 文字正規化工具
 分支與 PR
   - 從 origin/develop 開分支 <類型>/<本任務 GID>-<簡述>；開始前工作目錄須乾淨
   - PR 的 base 為 develop；commit 加 Asana-Task: <本任務 GID> trailer
-  - 交付時在評論附 PR 連結；gh pr checks 全綠
+  - 交付時在評論附 PR 連結；gh pr checks 全綠（CI 建立後）
   - verifier 必須實際執行驗收指令並貼出輸出
 禁止事項
   - 不得修改 eval/dataset/、tests/golden/、notebooks/

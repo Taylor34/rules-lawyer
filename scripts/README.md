@@ -178,6 +178,55 @@ python3 -I scripts/asana_create_tasks.py --gids-out data/asana_task_gids.json
   - 新建任務的 dependency：新增。
 - 不會建立區段或 tag（缺少時報錯，請用 `asana_setup.py`），不會修改或刪除任何既有物件。
 
+## wahapedia_snapshot.py
+
+### 用途
+
+下載 Wahapedia 的 40k 匯出資料（`|` 分隔的 CSV，以 ID 互相連結）到 `data/`，存成不可變的快照，並寫出 manifest（逐檔 URL、大小、sha256、列數）。
+
+- Wahapedia 會原地更新匯出檔、不保留舊版，所以快照目錄以 `Last_update.csv` 的時間戳命名：`<out>/<版次>ed/<YYYYMMDDTHHMMSS>/`。
+- 要下載的 CSV 清單從該版次的規格檔 `Export Data Specs.xlsx` 的超連結取得，規格檔本身也存進快照。
+- 語料設定與盤點見 `corpora/w40k/`。
+
+### 前置條件
+
+- Python 3（只用標準函式庫）。
+- 可連到 `https://wahapedia.ru/`。不需要 token。
+
+### 用法與參數
+
+```sh
+python3 -I scripts/wahapedia_snapshot.py [--edition {10,11}] [--out <目錄>] [--delay <秒>]
+```
+
+| 參數 | 說明 |
+|---|---|
+| `--edition {10,11}` | 要下載的版次，可重複指定（例如 `--edition 11 --edition 10`）。預設 11 與 10。 |
+| `--out <目錄>` | 快照根目錄，預設 `data/w40k/wahapedia`（相對於目前目錄，請在 repo 根目錄執行）。不存在時會建立。 |
+| `--delay <秒>` | 每個檔案之間等待的秒數，預設 1.0，避免對網站造成負擔。 |
+
+### 冪等行為
+
+可重跑，不會覆蓋既有快照。
+
+- 先讀 `Last_update.csv`，對應的快照目錄已有 `manifest.json` 就略過。
+- 檔案先下載到 `<out>/.tmp-*` 暫存目錄，全部完成後才改名成快照目錄；失敗時刪除暫存目錄。
+- 下載完成後再比對一次 `Last_update`，期間有變動就放棄這次快照（exit 1），請重跑。
+- 快照目錄存在但沒有 `manifest.json`（例如手動放的檔案）時不處理，印出警告並 exit 1。
+
+### 輸出說明
+
+- 每個版次印出 `Last_update`、規格列出的 CSV 數量、逐檔大小，最後一行 `已寫入 <目錄>（factions=N, datasheets=M）`；已存在時印 `快照已存在，略過`。
+- 快照目錄內：規格 xlsx、所有 CSV、`manifest.json`。manifest 欄位：`source`、`source_type`（`unofficial`）、`edition`、`base_url`、`last_update`、`downloaded_at`（UTC）、`tool`、`counts`（陣營數、datasheet 數）、`files`（`name`、`url`、`bytes`、`sha256`、`rows`；`rows` 不含標頭，規格 xlsx 為 null）。
+- 新快照要把 manifest 複製到 `corpora/w40k/snapshots/`，並更新 `corpora/w40k/corpus.toml` 與 `SHA256SUMS`。
+
+結束碼：任一版次失敗（連線錯誤、`Last_update` 變動、目錄狀態異常）為 1，否則為 0。
+
+### 會改動的外部物件
+
+- 讀取：`https://wahapedia.ru/wh40k<版次>ed/` 下的規格 xlsx 與 CSV。
+- 寫入：只寫本機 `--out` 下的新快照目錄，不會修改或刪除既有快照。
+
 ## check_protected_paths.py
 
 ### 用途
