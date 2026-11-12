@@ -1,0 +1,387 @@
+[dataset]
+name = "w40k"
+version = "0.1.0"
+schema = 1
+current_edition = "11th"
+as_of = 2026-11-12
+
+[[documents]]
+id = "gw:core-rules:11th@2026-06-01"
+text_sha256 = "173c505c55e24518b02f8c01c7d3673ac0af1db87c35eeeb054be356079c2263"
+chars = 138548
+
+[[documents]]
+id = "gw:core-rules:10th@2023-05-31"
+text_sha256 = "c27cacf972c3efc0c0641ef0038881665c20087f085c75fee9476c72925900dc"
+chars = 145231
+
+[[documents]]
+id = "gw:rules-updates:11th@1.1"
+text_sha256 = "d6283d3488d2ba615fbf549a7efd3de9029fbed3db1ef2e01ba77a3c00d41565"
+chars = 2138
+
+# ===== C01（version）衝鋒目標何時選 =====
+[[questions]]
+id = "w40k-001"
+created = 2026-11-12
+status = "draft"
+type = "version"
+split = "dev"
+lang = "zh-TW"
+question_clear = "11 版衝鋒時，charge target 是在擲 charge roll 之前還是之後選？"
+question_vague = "衝鋒要先講好打誰再骰嗎？"
+answer = '之後。先宣告衝鋒並擲 2D6 得到最大距離，在進行衝鋒移動前才選目標；目標必須在 12" 內，而且在擲出的最大距離內。'
+key_points = [
+  "目標在擲骰之後選。",
+  '目標要同時符合 12" 內與最大距離內。',
+]
+must_not = ["先選目標再擲骰"]
+annotation_minutes = 1
+
+[questions.source]
+origin = "rules-diff"
+drafted_by = "llm"
+model = "claude-fable-5-2"
+reviewed = true
+
+[[questions.evidence]]
+doc = "gw:core-rules:11th@2026-06-01"
+page = 36
+label = "11.02 CHARGE，三個步驟"
+# T09 的約略範圍 [53054:53872)，未修頭尾；轉成 ready 時用 T13 重抓 start、end、check
+
+[[questions.evidence]]
+doc = "gw:core-rules:11th@2026-06-01"
+page = 37
+label = "11.04 CHARGE MOVE，移動前"
+# T09 的約略範圍 [54826:55027)，未修頭尾；轉成 ready 時用 T13 重抓 start、end、check
+
+[questions.old]
+answer = '先選 12" 內的目標，再擲衝鋒骰。'
+
+[[questions.old.evidence]]
+doc = "gw:core-rules:10th@2023-05-31"
+page = 29
+label = "CHARGING WITH A UNIT"
+# T09 的約略範圍 [73832:74056)，未修頭尾；轉成 ready 時用 T13 重抓 start、end、check
+
+# ===== C02（version）掩體效果 =====
+[[questions]]
+id = "w40k-002"
+created = 2026-11-12
+status = "draft"
+type = "version"
+split = "dev"
+lang = "zh-TW"
+question_clear = "11 版的 benefit of cover 對遠程攻擊有什麼效果？"
+question_vague = "躲在掩體後面，是對面比較難打中，還是我比較好救？"
+answer = "對面比較難打中。遠程攻擊以有掩體加成的單位為目標時，該攻擊的 BS 變差 1。不是豁免加值。"
+key_points = [
+  "效果是攻擊方的 BS 變差 1。",
+  "沒有豁免加值。",
+]
+must_not = ["護甲豁免 +1"]
+annotation_minutes = 1
+notes = "模糊版刻意問成二選一，兩個選項分別是新舊版答案。"
+
+[questions.source]
+origin = "rules-diff"
+drafted_by = "llm"
+model = "claude-fable-5-2"
+reviewed = true
+
+[[questions.evidence]]
+doc = "gw:core-rules:11th@2026-06-01"
+page = 50
+label = "13.08 BENEFIT OF COVER，最後一段"
+# T09 的約略範圍 [72453:72586)，未修頭尾；轉成 ready 時用 T13 重抓 start、end、check
+
+[questions.old]
+answer = "護甲豁免 +1；Sv 3+ 或更好的模型對 AP 0 的攻擊不適用。"
+
+[[questions.old.evidence]]
+doc = "gw:core-rules:10th@2023-05-31"
+page = 44
+label = "BENEFIT OF COVER"
+# T09 的約略範圍 [113092:113549)，未修頭尾；轉成 ready 時用 T13 重抓 start、end、check
+
+# ===== C04（terminology）Tank Shock → Crushing Impact =====
+[[questions]]
+id = "w40k-003"
+created = 2026-11-12
+status = "draft"
+type = "terminology"
+split = "dev"
+lang = "zh-TW"
+question_clear = "11 版還有 Tank Shock 嗎？載具衝鋒後要怎麼對敵人造成致命傷？"
+question_vague = "我的坦克衝進去可以直接撞人嗎？怎麼算？"
+answer = "11 版沒有叫 Tank Shock 的計策，對應的是 Crushing Impact（1CP）。在己方衝鋒階段，MONSTER 或 VEHICLE 單位完成衝鋒移動後使用：選一個與它接戰的敵方單位，再選我方一個與該單位接戰的模型，擲等同該模型 T 值的 D6 數量。每個 1 我方單位受 1 點致命傷，每個 5+ 敵方單位受 1 點致命傷，每個單位最多 6 點。"
+key_points = [
+  "指出 11 版的名稱是 Crushing Impact。",
+  "骰數等於所選模型的 Toughness。",
+  "5+ 對敵方造成致命傷，上限 6。",
+  "擲出 1 會讓自己受致命傷。",
+]
+must_not = ["骰數看近戰武器的 Strength"]
+annotation_minutes = 2
+notes = "清楚版也用舊名稱，所以歸在 terminology。查詢詞 Tank Shock 只會命中 10th。"
+
+[questions.source]
+origin = "rules-diff"
+drafted_by = "llm"
+model = "claude-fable-5-2"
+reviewed = true
+
+[[questions.evidence]]
+doc = "gw:core-rules:11th@2026-06-01"
+page = 56
+label = "15.06 CRUSHING IMPACT"
+# T09 的約略範圍 [83708:84205)，未修頭尾；轉成 ready 時用 T13 重抓 start、end、check
+
+[questions.old]
+answer = "Tank Shock，只限 Vehicle。骰數等於所選近戰武器的 Strength，Strength 大於目標 Toughness 時再加 2 顆；每個 5+ 造成 1 點致命傷，上限 6；不會自傷。"
+
+[[questions.old.evidence]]
+doc = "gw:core-rules:10th@2023-05-31"
+page = 42
+label = "TANK SHOCK"
+# T09 的約略範圍 [104837:105363)，未修頭尾；轉成 ready 時用 T13 重抓 start、end、check
+
+# ===== C05（terminology）接戰距離 =====
+[[questions]]
+id = "w40k-004"
+created = 2026-11-12
+status = "draft"
+type = "terminology"
+split = "dev"
+lang = "zh-TW"
+question_clear = "兩個敵對模型相距多近才算 engaged？"
+question_vague = "要多近才算貼臉？"
+answer = '水平 2"、垂直 5" 以內。'
+key_points = [
+  '水平 2"。',
+  '垂直 5"。',
+]
+must_not = ['水平 1"']
+annotation_minutes = 3
+notes = '替代位置：無（11 p36 的側欄只提到 2"，沒有垂直距離，不能當替代） 10th 的條列摘要 `[9941:10005]` 是舊版位置的替代位置。'
+
+[questions.source]
+origin = "rules-diff"
+drafted_by = "llm"
+model = "claude-fable-5-2"
+reviewed = true
+
+[[questions.evidence]]
+doc = "gw:core-rules:11th@2026-06-01"
+page = 14
+label = "03.04 ENGAGEMENT"
+# T09 的約略範圍 [20584:20690)，未修頭尾；轉成 ready 時用 T13 重抓 start、end、check
+
+[questions.old]
+answer = '水平 1"、垂直 5"。'
+
+[[questions.old.evidence]]
+doc = "gw:core-rules:10th@2023-05-31"
+page = 7
+label = "ENGAGEMENT RANGE"
+# T09 的約略範圍 [9505:9745)，未修頭尾；轉成 ready 時用 T13 重抓 start、end、check
+
+# ===== C06（interaction）衝鋒方與原本就先攻的單位誰先打 =====
+[[questions]]
+id = "w40k-005"
+created = 2026-11-12
+status = "draft"
+type = "interaction"
+split = "dev"
+lang = "zh-TW"
+question_clear = "我的回合，我的單位衝鋒成功，接戰的敵方單位本身有 Fights First。Fight phase 誰先攻擊？"
+question_vague = "我衝鋒了，但對面本來就先攻，誰先打？"
+answer = "我方先打。衝鋒移動後，我方單位到回合結束前都有 Fights First，所以雙方都是 Fights First 單位；在這個步驟由當前回合的玩家先選單位，現在是我的回合，所以我方先攻擊。"
+key_points = [
+  "衝鋒移動讓我方單位獲得 Fights First。",
+  "雙方都在 Fights First 的步驟結算。",
+  "由當前回合玩家先選，所以衝鋒方先打。",
+]
+must_not = ["對手（非當前回合玩家）先打"]
+annotation_minutes = 2
+notes = "要組合三條規則，而且新舊版結論相反。"
+
+[questions.source]
+origin = "rules-diff"
+drafted_by = "llm"
+model = "claude-fable-5-2"
+reviewed = true
+
+[[questions.evidence]]
+doc = "gw:core-rules:11th@2026-06-01"
+page = 37
+label = "11.04 CHARGE MOVE，移動後"
+# T09 的約略範圍 [55464:55555)，未修頭尾；轉成 ready 時用 T13 重抓 start、end、check
+
+[[questions.evidence]]
+doc = "gw:core-rules:11th@2026-06-01"
+page = 81
+label = "24.13 FIGHTS FIRST"
+# T09 的約略範圍 [119793:119945)，未修頭尾；轉成 ready 時用 T13 重抓 start、end、check
+
+[[questions.evidence]]
+doc = "gw:core-rules:11th@2026-06-01"
+page = 40
+label = "12.04 FIGHT，第一步"
+# T09 的約略範圍 [59551:59786)，未修頭尾；轉成 ready 時用 T13 重抓 start、end、check
+
+[questions.old]
+answer = "對手先打。10 版在每個步驟都由非當前回合的玩家先選。"
+
+[[questions.old.evidence]]
+doc = "gw:core-rules:10th@2023-05-31"
+page = 29
+label = "CHARGE BONUS"
+# T09 的約略範圍 [76305:76420)，未修頭尾；轉成 ready 時用 T13 重抓 start、end、check
+
+[[questions.old.evidence]]
+doc = "gw:core-rules:10th@2023-05-31"
+page = 32
+label = "FIGHT PHASE"
+# T09 的約略範圍 [78779:78971)，未修頭尾；轉成 ready 時用 T13 重抓 start、end、check
+
+# ===== C07（interaction）飛行單位衝鋒飛越地形 =====
+[[questions]]
+id = "w40k-006"
+created = 2026-11-12
+status = "draft"
+type = "interaction"
+split = "dev"
+lang = "zh-TW"
+question_clear = "有 FLY 的單位做 charge move 時宣告 take to the skies，charge roll 擲出 8。它這次最多能移動幾吋？能不能穿過 dense 地形與敵方模型？"
+question_vague = "會飛的單位衝鋒可以直接飛過牆嗎？有代價嗎？"
+answer = '最多 6"，因為宣告後最大距離減 2"。可以穿過所有類別的地形與所有模型（包含敵方模型），而且不計垂直距離。衝鋒移動本身的條件不變，例如移動結束時要與所有衝鋒目標接戰。'
+key_points = [
+  '最大距離減 2"，所以是 6"。',
+  "可以穿過地形與模型。",
+  "仍要符合衝鋒移動結束時的條件。",
+]
+annotation_minutes = 1
+notes = "規則沒有寫明「宣告 take to the skies」與「選衝鋒目標」的先後，也就是選目標時的最大距離是 8 還是 6。這點我不確定，題目刻意不問。"
+
+[questions.source]
+origin = "rules-diff"
+drafted_by = "llm"
+model = "claude-fable-5-2"
+reviewed = true
+
+[[questions.evidence]]
+doc = "gw:core-rules:11th@2026-06-01"
+page = 71
+label = "21.03 FLYING MODELS"
+# T09 的約略範圍 [106136:106707)，未修頭尾；轉成 ready 時用 T13 重抓 start、end、check
+
+[[questions.evidence]]
+doc = "gw:core-rules:11th@2026-06-01"
+page = 37
+label = "11.04 CHARGE MOVE，移動後"
+# T09 的約略範圍 [55295:55461)，未修頭尾；轉成 ready 時用 T13 重抓 start、end、check
+
+[questions.old]
+answer = "沒有減距離的代價。能 Fly 的模型衝鋒時可越過其他模型；起點或終點在地形上時，改量空中的直線距離。"
+
+[[questions.old.evidence]]
+doc = "gw:core-rules:10th@2023-05-31"
+page = 30
+label = "CHARGING WITH FLYING MODELS"
+# T09 的約略範圍 [77243:77580)，未修頭尾；轉成 ready 時用 T13 重抓 start、end、check
+
+# ===== C08（multi_span）Hazardous 判定 =====
+[[questions]]
+id = "w40k-007"
+created = 2026-11-12
+status = "draft"
+type = "multi_span"
+split = "dev"
+lang = "zh-TW"
+question_clear = "11 版單位用 [HAZARDOUS] 武器攻擊後，hazard roll 擲幾次、擲出多少算失敗、失敗的後果是什麼？"
+question_vague = "電漿過熱現在怎麼算？"
+answer = "單位結算完所有攻擊後，選用了幾把 [HAZARDOUS] 武器就擲幾次。每次擲一顆 D6，擲出 1 或 2 失敗。每次失敗，該單位受 1 點致命傷；如果單位內每個模型都是 MONSTER 或 VEHICLE，改為 3 點。"
+key_points = [
+  "次數等於選用的 [HAZARDOUS] 武器數量，在攻擊結算後擲。",
+  "擲出 1–2 失敗。",
+  "單位受 1 點致命傷。",
+  "全是 MONSTER／VEHICLE 的單位改為 3 點。",
+]
+must_not = [
+  "只有擲出 1 才失敗",
+  "直接摧毀一個模型",
+]
+annotation_minutes = 2
+notes = "兩段在同一份文件、相隔 57 頁，缺一段就答不完整。"
+
+[questions.source]
+origin = "rules-diff"
+drafted_by = "llm"
+model = "claude-fable-5-2"
+reviewed = true
+
+[[questions.evidence]]
+doc = "gw:core-rules:11th@2026-06-01"
+page = 81
+label = "24.15 [HAZARDOUS]"
+# T09 的約略範圍 [120927:121177)，未修頭尾；轉成 ready 時用 T13 重抓 start、end、check
+
+[[questions.evidence]]
+doc = "gw:core-rules:11th@2026-06-01"
+page = 24
+label = "06.03 HAZARD ROLLS"
+# T09 的約略範圍 [38112:38413)，未修頭尾；轉成 ready 時用 T13 重抓 start、end、check
+
+[questions.old]
+answer = "每把用過的武器擲一顆 D6，擲出 1 失敗；摧毀一個持有該類武器的模型，Character、Monster、Vehicle 改受 3 點致命傷。"
+
+[[questions.old.evidence]]
+doc = "gw:core-rules:10th@2023-05-31"
+page = 28
+label = "HAZARDOUS"
+# T09 的約略範圍 [68895:69463)，未修頭尾；轉成 ready 時用 T13 重抓 start、end、check
+
+# ===== C09（multi_span）下車後衝鋒用哪種移動 =====
+[[questions]]
+id = "w40k-008"
+created = 2026-11-12
+status = "draft"
+type = "multi_span"
+split = "dev"
+lang = "zh-TW"
+question_clear = "某條規則讓單位從當回合做過 normal move 的 TRANSPORT 下車後仍可宣告衝鋒。依現行規則，這次下車用哪一種移動類型？Core Rules 原本對這種下車有什麼限制？"
+question_vague = "有能力讓我下車後還能衝鋒，那下車是照一般的下車規則嗎？"
+answer = "不是。依 Universal Rules Updates v1.1，這次下車改用 assault disembark move，不用一般的 disembark move。Core Rules 原本的規定是：運輸載具當階段做過 normal move 時，下車只能用 rapid disembark 模式，下車的單位到回合結束前不能宣告衝鋒。"
+key_points = [
+  "改用 assault disembark move。",
+  "依據是 Universal Rules Updates（勘誤）。",
+  "Core Rules 的 rapid disembark 原本禁止當回合宣告衝鋒。",
+]
+annotation_minutes = 3
+notes = "跨兩份文件。assault disembark move 的定義不在語料內（見 C11），所以題目只問「用哪一種」，不問內容。"
+
+[questions.source]
+origin = "errata"
+drafted_by = "llm"
+model = "claude-fable-5-2"
+reviewed = true
+
+[[questions.evidence]]
+doc = "gw:rules-updates:11th@1.1"
+page = 1
+label = "MOVE TYPES FOR DISEMBARKING UNITS"
+# T09 的約略範圍 [1686:1931)，未修頭尾；轉成 ready 時用 T13 重抓 start、end、check
+
+[[questions.evidence]]
+doc = "gw:core-rules:11th@2026-06-01"
+page = 65
+label = "18.04 DISEMBARK MOVE，rapid disembark 模式"
+# T09 的約略範圍 [94350:94457)，未修頭尾；轉成 ready 時用 T13 重抓 start、end、check
+
+[[questions.evidence]]
+doc = "gw:core-rules:11th@2026-06-01"
+page = 65
+label = "18.04 DISEMBARK MOVE，移動後"
+# T09 的約略範圍 [95170:95263)，未修頭尾；轉成 ready 時用 T13 重抓 start、end、check
