@@ -1,6 +1,6 @@
 # Warhammer 40,000 語料設定（草案）
 #
-# 狀態：草案（T07）。欄位名稱與文件 ID 格式待 T09（ADR-001）與 T11（ingest）定案後調整。
+# 狀態：草案（T07）。文件 ID 格式已由 ADR-0001 定案（見下方 id 的說明）；其餘欄位名稱待 T11（ingest）定案後調整。
 # 本檔只記錄語料「在哪裡、是哪一版」，不含語料本身。語料放在 data_root 下，不進版控。
 # 檔案完整性：在 repo 根目錄執行 `cd data/w40k && sha256sum -c ../../corpora/w40k/SHA256SUMS`。
 # 選 TOML 而不是 YAML：Python 標準函式庫有 tomllib，讀設定不需要新增依賴。
@@ -15,8 +15,9 @@ inventoried_at = "2026-11-12"
 
 # ---------------------------------------------------------------------------
 # 欄位說明（documents 與 csv_sources 共用）
-#   id             文件識別。PDF 暫定 gw:<種類>:<版次>；CSV 的每張 datasheet 由 T11 產生
-#                  wahapedia:<edition>:<datasheet_id>，這裡只放 id_prefix。
+#   id             邏輯 ID，格式 <來源>:<種類>:<版次>。完整文件 ID 是 <id>@<version>，
+#                  例如 gw:rules-updates:11th@1.1（docs/adr/0001-eval-dataset-format.md 第 2 節）。
+#                  CSV 的每張 datasheet 由 T11 產生 <id_prefix>:<datasheet_id>@<快照目錄名>，這裡只放 id_prefix。
 #   kind           core_rules | rules_update（FAQ／勘誤）| datasheet
 #   edition        遊戲版次
 #   version        文件自身的版本標示；文件沒印時寫 PDF metadata 或上架日，並在 version_basis 說明依據
