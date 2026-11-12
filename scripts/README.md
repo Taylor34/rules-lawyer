@@ -226,3 +226,69 @@ python3 -I scripts/wahapedia_snapshot.py [--edition {10,11}] [--out <目錄>] [-
 
 - 讀取：`https://wahapedia.ru/wh40k<版次>ed/` 下的規格 xlsx 與 CSV。
 - 寫入：只寫本機 `--out` 下的新快照目錄，不會修改或刪除既有快照。
+
+## check_protected_paths.py
+
+### 用途
+
+PR 的受保護路徑檢查，由 CI（`.github/workflows/ci.yml` 的 `protected-paths` job）在 PR 到 `develop` 時執行。輸入是一個 PR 的「變更檔案清單」與「commit 作者清單」，規則：
+
+| 情況 | 結果 |
+|---|---|
+| 有 bot 的 commit，且動到受保護路徑 | 失敗 |
+| 同一個 PR 同時動到受保護路徑與其他路徑（不論作者） | 失敗 |
+| 動到受保護路徑，但作者清單是空的（無法確認不是 bot） | 失敗 |
+| 人只動受保護路徑 | 通過 |
+| 完全不動受保護路徑 | 通過 |
+
+- 受保護路徑與 bot 作者列在設定檔 `.github/protected-paths.json`，不寫死在程式裡：
+  - `protected_paths`：路徑前綴陣列，目前為 `eval/dataset/`、`tests/golden/`、`notebooks/`。結尾的 `/` 可省略，開頭的 `./` 會被去掉。
+  - `bot_authors`：物件陣列，每項要有 `email`（`name` 僅供閱讀，不參與比對）。
+- bot 以作者 **email** 比對，不分大小寫；名稱相同但 email 不同視為人。
+- 路徑以前綴比對，不分大小寫（避免用 `Notebooks/` 這類寫法在大小寫不敏感的檔案系統上繞過）；`eval/dataset_v2/`、`notebooks.md` 之類名稱相近的路徑不算受保護路徑。
+- 以 PR 整體判斷：只要 PR 內有任一 bot 的 commit，且 PR 的變更動到受保護路徑就失敗，不追究是哪一個 commit 動的。
+- 受保護路徑的變更要單獨開 PR，由人提交。
+
+### 前置條件
+
+- Python 3.9 以上（只用標準函式庫）。
+- 變更檔案與作者清單由呼叫端用 git 產生，本腳本不呼叫 git。
+
+### 用法與參數
+
+```sh
+python3 -I scripts/check_protected_paths.py --files-from <檔案> --authors-from <檔案> [--config <路徑>] [-z]
+```
+
+| 參數 | 說明 |
+|---|---|
+| `--files-from <檔案>` | 變更檔案清單，一行一個路徑。`-` 代表 stdin。 |
+| `--authors-from <檔案>` | commit 作者清單，一行一位，格式為 `Name <email>` 或單純 email，可重複。`-` 代表 stdin（兩份清單不能同時用 stdin）。 |
+| `--config <路徑>` | 設定檔，預設為 repo 的 `.github/protected-paths.json`（以腳本位置推算，不受目前目錄影響）。 |
+| `-z`, `--null` | 兩份清單都以 NUL 分隔，搭配 git 的 `-z` 使用，路徑含空白或非 ASCII 字元時不會被 git 加引號。 |
+
+在本機檢查目前分支相對 `origin/develop` 的變更（與 CI 的做法相同）：
+
+```sh
+git diff -z --no-renames --name-only origin/develop...HEAD > /tmp/changed-files
+git log -z --format='%an <%ae>' origin/develop..HEAD > /tmp/commit-authors
+python3 -I scripts/check_protected_paths.py -z --files-from /tmp/changed-files --authors-from /tmp/commit-authors
+```
+
+`--no-renames` 讓改名同時列出舊路徑與新路徑，避免把檔案改名移出受保護路徑時漏判。
+
+### 冪等行為
+
+只讀取輸入檔與設定檔，不寫入任何檔案，可重跑，結果只取決於輸入。
+
+### 輸出說明
+
+- 受保護路徑內的變更（檔案數與清單）、其他路徑的變更檔案數、PR 內的 bot 作者（有的話）。
+- 最後為 `結果：通過` 或 `結果：失敗` 加上失敗原因；混合路徑時另提示要單獨開 PR。
+- 在 GitHub Actions 中（環境變數 `GITHUB_ACTIONS=true`）失敗時另輸出 `::error` annotation，原因會顯示在 PR 的檢查摘要。
+
+結束碼：`0` 通過；`1` 違反規則；`2` 參數錯誤、設定檔格式錯誤或讀不到輸入檔。
+
+### 會改動的外部物件
+
+無。只讀取本機的輸入檔與設定檔。
