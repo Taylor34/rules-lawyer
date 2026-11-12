@@ -20,7 +20,8 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - uses: astral-sh/setup-uv@v10
+      # setup-uv 不提供浮動的 major tag（@v10 解析不到），須寫完整版本
+      - uses: astral-sh/setup-uv@v10.3.3
         with:
           # 與本機開發環境一致；升級時一併更新 uv.lock
           version: "0.13.7"
