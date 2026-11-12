@@ -49,7 +49,7 @@
 | 前置 | 前置任務的 PR **已合併進 develop** |
 | 技術選型 | 人已決定的部分；未決定的部分由 handler 在 PR 備註列出替代方案 |
 | 驗收條件 | 可執行的指令與預期輸出；verifier **必須實際執行並貼出輸出** |
-| 分支與 PR | 從 `origin/develop` 開 `<類型>/<gid>-<簡述>`，開始前工作目錄須乾淨，PR 的 base 為 `develop`；交付時附 PR 連結，`gh pr checks` 全綠 |
+| 分支與 PR | 從 `origin/develop` 開 `<類型>/<gid>-<簡述>`，開始前工作目錄須乾淨，PR 的 base 為 `develop`；交付時附 PR 連結，`gh pr checks` 全綠（CI 建立後） |
 | 禁止事項 | 不得修改 `eval/dataset/`、`tests/golden/`、`notebooks/`；語料原文不得寫進 repo（檢索快取放 `data/`，`experiments/` 只寫位置與 ID） |
 | 輸出位置 | 檔案路徑 |
 
