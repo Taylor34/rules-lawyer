@@ -5,6 +5,7 @@ rules-lawyer 的專案文件。用瀏覽器開啟 [index.html](index.html) 可�
 | 文件或目錄 | 內容 |
 |---|---|
 | [plan.md](plan.md) | 開發計畫：10 個工作天的時程、milestone check、任務清單 |
+| [task-card-template.md](task-card-template.md) | Asana 任務卡模板：欄位寫法、驗收條件檢查清單、範例 |
 | [adr/](adr/README.md) | 架構決策紀錄 |
 
 專案目的、目錄結構與開發規則見 [CLAUDE.md](../CLAUDE.md)；docs/ 的撰寫與索引規則見 [docs/CLAUDE.md](CLAUDE.md)。
