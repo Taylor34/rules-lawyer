@@ -250,7 +250,7 @@ FAIL 時任務會退回 To Do。若仍指派給 bot，handler 會接手改掉人
 **T11 說明**：語料分成兩個來源，決策見 T07 的 Asana 評論（2026-11-12）。core rules 用官方 PDF，datasheet 用 Wahapedia 的匯出 CSV。
 - PDF：解析器依 T08 的選定；用自製的假 PDF 測試；跑真實語料時回報頁數。
 - CSV：
-  - 一張 datasheet 轉成一份文件，ID 為 `wahapedia:<edition>:<datasheet_id>`。
+  - 一張 datasheet 轉成一份文件，ID 依 ADR-0001 第 2 節：`wahapedia:<版次>:<datasheet_id>@<快照目錄名>`，例如 `wahapedia:11th:000000001@20261030T221916`（2026-11-12 依 ADR-0001 修訂）。
   - 版本取自 `Last_update.csv`，metadata 標 `source_type: unofficial`。
   - 用自製的假 CSV 測試，涵蓋多檔以 ID 連結、欄位內換行或 `|`、BOM。
   - 跑真實語料時，依版本（11th、10th）回報 datasheet 數與陣營數。
