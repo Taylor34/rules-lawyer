@@ -5,6 +5,9 @@ CLAUDE.local.md
 # 語料與衍生資料（版權，不得進版控）
 data/
 
+# 暫存檔（給人看或手動貼上的中間產物，不進版控）
+temp/
+
 # Python
 __pycache__/
 *.py[cod]
