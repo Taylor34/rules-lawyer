@@ -539,6 +539,93 @@ def test_scrub_email_and_home_path() -> None:
     )
 
 
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        # 路徑緊接在中文字或全形標點後面也要清除
+        ("放在/home/dana/repo 底下", "放在~/repo 底下"),
+        ("路徑是/Users/dana/x", "路徑是~/x"),
+        ("（/home/dana）", "（~）"),
+        # 網址路徑裡的 /home/、/Users/ 不是家目錄，前面是中文也一樣
+        ("見https://example.com/home/page", "見https://example.com/home/page"),
+        ("https://example.com/Users/dana/x", "https://example.com/Users/dana/x"),
+    ],
+)
+def test_scrub_home_path_right_after_cjk(text, expected) -> None:
+    assert epl.Scrubber()(text) == expected
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        (
+            "家目錄是 /home/dana，然後繼續說明這一段",
+            "家目錄是 ~，然後繼續說明這一段",
+        ),
+        ("在/home/dana底下", "在~底下"),
+        # 結尾的點是句點，不是帳號的一部分
+        ("路徑是 /home/dana.", "路徑是 ~."),
+        ("/home/dana.x-01/demo 與 /Users/dana_x", "~/demo 與 ~"),
+    ],
+)
+def test_scrub_home_path_keeps_text_after_account(text, expected) -> None:
+    assert epl.Scrubber()(text) == expected
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("在 /mnt/c/Users/dana/repo 底下", "在 ~/repo 底下"),
+        ("/mnt/d/users/dana", "~"),
+        ("C:\\Users\\dana\\repo", "~\\repo"),
+        ("c:/users/dana，其餘不動", "~，其餘不動"),
+        # log 裡跳脫過的反斜線
+        ("D:\\\\Users\\\\dana\\\\x", "~\\\\x"),
+    ],
+)
+def test_scrub_windows_home_path(text, expected) -> None:
+    assert epl.Scrubber()(text) == expected
+
+
+def test_scrub_home_path_limits_need_explicit_scrub() -> None:
+    """scripts/README.md 寫明的限制：這些帳號認不出來，要用 --scrub 指定。"""
+    text = "/home/王小明/x、C:\\Users\\Dana Example\\x、/media/dana/disk"
+    assert epl.Scrubber()(text) == "/home/王小明/x、~ Example\\x、/media/dana/disk"
+    scrubber = make_scrubber(
+        王小明="<redacted>", Example="<redacted>", dana="<redacted>"
+    )
+    assert (
+        scrubber(text) == "/home/<redacted>/x、~ <redacted>\\x、/media/<redacted>/disk"
+    )
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "改用 astral-sh/setup-uv@v10.3.3 後才交付",
+        "套件 lodash@4.17.21 ",
+        "@types/node@20.1.0、node@18.x、python@3.12.dev0、demo@1.0.0-alpha.1",
+        # 五段數字是版本號，不是 IPv4 位址
+        "demo@1.2.3.4.5",
+    ],
+)
+def test_scrub_version_marker_is_not_email(text) -> None:
+    assert epl.Scrubber()(text) == text
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("寄給dana@example.com之後", "寄給<email>之後"),
+        ("dana.x+tag@mail.example.com.tw。", "<email>。"),
+        ("聯絡 dana@example.com.", "聯絡 <email>."),
+        ("ssh dana@192.0.2.15 連線", "ssh <email> 連線"),
+    ],
+)
+def test_scrub_email_still_replaced(text, expected) -> None:
+    assert epl.Scrubber()(text) == expected
+
+
 def test_scrub_names_longest_first_and_case_insensitive() -> None:
     scrubber = make_scrubber(
         Example_bot="<bot>", Dana_SP_Example="<developer>", Example="<user>"

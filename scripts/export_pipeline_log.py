@@ -111,9 +111,26 @@ HANDOFF_OUTCOMES = (
     ("驗證不通過，這個任務是人做的", "back_to_human"),
 )
 
-EMAIL_PATTERN = r"[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+"
-# 前面不能緊接英數字、點或連字號：網址路徑裡的 /home/ 不是家目錄
-HOME_PATTERN = r"(?<![\w.-])/(?:home|Users)/[^/\s]+"
+# email：網域最後一段要全是英文字母，所以「名稱@版本」（setup-uv@v10.3.3、lodash@4.17.21）
+# 不算。「帳號@IPv4」（ssh 的寫法）照樣算；位址要剛好四段，五段以上的是版本號。
+EMAIL_PATTERN = (
+    r"[A-Za-z0-9._%+-]+@"
+    r"(?:(?:[A-Za-z0-9-]+\.)+[A-Za-z]{2,}(?![A-Za-z0-9])"
+    r"|\d{1,3}(?:\.\d{1,3}){3}(?!\.?\d))"
+)
+# 帳號只取 ASCII 英數字、底線、點、連字號，結尾不取點（多半是句點）。
+# 後面緊接的全形標點與中文不是帳號的一部分，要留在輸出裡。
+ACCOUNT_PATTERN = r"[A-Za-z0-9_](?:[A-Za-z0-9_.-]*[A-Za-z0-9_-])?"
+# 家目錄的四種寫法：/home/<帳號>、/Users/<帳號>、/mnt/<磁碟>/Users/<帳號>（WSL 看到的
+# Windows 家目錄）、<磁碟>:\Users\<帳號>（分隔符號 \ 與 / 都接受）。
+# 前面不能緊接 ASCII 英數字、底線、點或連字號：網址路徑裡的 /home/ 不是家目錄。
+# 這裡不能用 \w：\w 也比對中文字，路徑緊接在中文後面時會漏掉。
+HOME_PATTERN = (
+    r"(?<![A-Za-z0-9_.-])/(?:home|Users|mnt/[A-Za-z]/(?i:Users))/"
+    + ACCOUNT_PATTERN
+    + r"|(?<![A-Za-z0-9_])[A-Za-z]:[\\/]+(?i:Users)[\\/]+"
+    + ACCOUNT_PATTERN
+)
 
 
 class ExportError(Exception):
