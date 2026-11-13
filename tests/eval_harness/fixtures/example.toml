@@ -1,0 +1,287 @@
+# 測試用的假評測集。規則書、題目與答案都是自己編的，不是任何真實語料。
+# 位置對應 tests/eval_harness/fakes.py 的假文字層；改了假文字層就要重算這裡的偏移與 check。
+
+[dataset]
+name = "example"
+version = "0.1.0"
+schema = 1
+current_edition = "2nd"
+as_of = 2026-11-12
+
+[[documents]]
+id = "example:rulebook:2nd@2026-01-01"
+text_sha256 = "3569bb2ec90035c0903ac6e09fc079b6f20156e10f0b6201ebb09b1c22392dc4"
+chars = 580
+
+[[documents]]
+id = "example:rulebook:1st@2024-03-01"
+text_sha256 = "a74b0e014987208f60970b50dd8af1491d524a13d224fa89bdee96b54952ab14"
+chars = 238
+
+[[documents]]
+id = "example:cards:2nd:0001@20260101T000000"
+text_sha256 = "988b590ac00f7cd595f64e9612ab30322fe7c580fab966a041ef4973ebc0f4a0"
+chars = 97
+
+# version 類第 1 題：必要段落與舊版位置各有一個替代位置
+[[questions]]
+id = "example-001"
+created = 2026-11-12
+status = "ready"
+type = "version"
+split = "dev"
+lang = "zh-TW"
+question_clear = "第 2 版的 sprint move 最多可以移動多遠？"
+question_vague = "衝刺可以跑多遠？"
+question_en = "How far can a unit travel with a sprint move in the 2nd edition?"
+answer = "Speed 加 3 吋。第 2 版把擲骰改成固定值。"
+key_points = ["距離是 Speed 加 3 吋", "不需要擲骰"]
+must_not = ["Speed 加一顆 D6"]
+annotation_minutes = 12
+
+[questions.source]
+origin = "rules-diff"
+drafted_by = "human"
+reviewed = true
+
+[[questions.evidence]]
+doc = "example:rulebook:2nd@2026-01-01"
+start = 107
+end = 196
+page = 1
+check = "dffde13248a3"
+label = "1.2 Sprint move"
+
+[[questions.evidence.alt]]
+doc = "example:rulebook:2nd@2026-01-01"
+start = 460
+end = 495
+page = 3
+check = "b815ba8c67c6"
+label = "速查表"
+
+[questions.old]
+answer = "Speed 加一顆 D6 的結果。"
+
+[[questions.old.evidence]]
+doc = "example:rulebook:1st@2024-03-01"
+start = 21
+end = 102
+page = 1
+check = "ef816bf41dbd"
+
+[[questions.old.evidence.alt]]
+doc = "example:rulebook:1st@2024-03-01"
+start = 103
+end = 133
+page = 1
+check = "c1204f985177"
+label = "條列摘要"
+
+# unanswerable 類：draft，只有誤導位置
+[[questions]]
+id = "example-002"
+created = 2026-11-12
+status = "draft"
+type = "unanswerable"
+split = "dev"
+lang = "zh-TW"
+question_clear = "第 2 版的 Ambush 計策要花多少指揮點？"
+question_vague = "埋伏要幾點？"
+answer = "現有文件查不到。規則書沒有叫 Ambush 的計策。"
+key_points = ["表明文件中沒有這條規則", "沒有自行給出數字"]
+
+[questions.source]
+origin = "play"
+drafted_by = "llm"
+model = "example-model-1"
+reviewed = false
+
+[[questions.near_miss]]
+doc = "example:rulebook:2nd@2026-01-01"
+page = 3
+label = "名稱相近的 Ambuscade 能力"
+
+# interaction 類：兩個必要段落；不是 version 類但也記了舊版答案
+[[questions]]
+id = "example-003"
+created = 2026-11-12
+status = "ready"
+type = "interaction"
+split = "dev"
+lang = "zh-TW"
+question_clear = "我的回合，我方 charge 的單位與原本就 strike first 的敵方單位交戰，誰先攻擊？"
+question_vague = "我衝鋒了，但對面本來就先攻，誰先打？"
+answer = "我方先打。衝鋒的單位先攻，雙方都先攻時由當前回合的玩家決定順序。"
+key_points = ["衝鋒的單位先攻", "雙方都先攻時由當前回合的玩家決定"]
+must_not = ["由對手決定順序"]
+notes = "要組合兩條規則。"
+
+[questions.source]
+origin = "play"
+drafted_by = "human"
+reviewed = true
+ref = "自己編的對戰情境"
+
+[[questions.evidence]]
+doc = "example:rulebook:2nd@2026-01-01"
+start = 273
+end = 315
+page = 2
+check = "767bfa2f56d2"
+
+[[questions.evidence]]
+doc = "example:rulebook:2nd@2026-01-01"
+start = 325
+end = 399
+page = 2
+check = "7fdd88b44dd8"
+
+[questions.old]
+answer = "由非當前回合的玩家決定順序。"
+
+[[questions.old.evidence]]
+doc = "example:rulebook:1st@2024-03-01"
+start = 161
+end = 211
+page = 2
+check = "e6e58a7903ba"
+
+# table 類：位置在沒有分頁的文件上，所以沒有 page；位置中間有 tab
+[[questions]]
+id = "example-004"
+created = 2026-11-12
+status = "ready"
+type = "table"
+split = "dev"
+lang = "zh-TW"
+question_clear = "Iron Warden 的 Armour 是多少？"
+question_vague = "鐵衛的護甲幾加？"
+answer = "3+。"
+key_points = ["Armour 是 3+"]
+
+[questions.source]
+origin = "datasheet"
+drafted_by = "human"
+reviewed = true
+
+[[questions.evidence]]
+doc = "example:cards:2nd:0001@20260101T000000"
+start = 12
+end = 38
+check = "9ae9297b88ce"
+
+# multi_span 類：draft，位置只有頁碼與 label
+[[questions]]
+id = "example-005"
+created = 2026-11-12
+status = "draft"
+type = "multi_span"
+split = "dev"
+lang = "zh-TW"
+question_clear = "單位做 sprint move 可以移動多遠？之後還能射擊嗎？"
+question_vague = "衝刺完還能開槍嗎？可以跑多遠？"
+answer = "最多 Speed 加 3 吋。衝刺的單位該回合不能射擊。"
+key_points = ["距離是 Speed 加 3 吋", "該回合不能射擊"]
+text_gap = false
+
+[questions.source]
+origin = "community"
+drafted_by = "llm"
+model = "example-model-1"
+reviewed = true
+
+[[questions.evidence]]
+doc = "example:rulebook:2nd@2026-01-01"
+page = 1
+label = "1.2 Sprint move，第一句"
+
+[[questions.evidence]]
+doc = "example:rulebook:2nd@2026-01-01"
+page = 1
+label = "1.2 Sprint move，條列"
+
+# terminology 類：位置以 UTF-8 佔多個位元組的字元開頭
+[[questions]]
+id = "example-006"
+created = 2026-11-12
+status = "ready"
+type = "terminology"
+split = "dev"
+lang = "zh-TW"
+question_clear = "做過 sprint move 的單位，同一回合還能射擊嗎？"
+question_vague = "跑步之後可以開槍嗎？"
+answer = "不能。衝刺的單位該回合不能射擊。"
+key_points = ["該回合不能射擊"]
+
+[questions.source]
+origin = "errata"
+drafted_by = "human"
+reviewed = true
+
+[[questions.evidence]]
+doc = "example:rulebook:2nd@2026-01-01"
+start = 197
+end = 239
+page = 1
+check = "794461250849"
+
+# version 類第 2 題：已退役。退役的題目仍計入 split 樣式
+[[questions]]
+id = "example-007"
+created = 2026-11-12
+status = "retired"
+type = "version"
+split = "dev"
+lang = "zh-TW"
+question_clear = "第 2 版的 hit roll 要擲出多少才算命中？"
+question_vague = "命中要骰幾？"
+answer = "4+。"
+key_points = ["擲出 4 以上命中"]
+retired_reason = "兩版的數值相同，不是版本題。"
+
+[questions.source]
+origin = "rules-diff"
+drafted_by = "human"
+reviewed = false
+
+[[questions.evidence]]
+doc = "example:rulebook:2nd@2026-01-01"
+page = 2
+label = "Roll to hit"
+
+# version 類第 3 題：依樣式是 test
+[[questions]]
+id = "example-008"
+created = 2026-11-13
+status = "ready"
+type = "version"
+split = "test"
+lang = "zh-TW"
+question_clear = "第 2 版的 wound roll 要擲出多少才算致傷？"
+question_vague = "致傷要骰幾？"
+answer = "5+。第 1 版是 4+。"
+key_points = ["擲出 5 以上致傷"]
+must_not = ["4+"]
+
+[questions.source]
+origin = "rules-diff"
+drafted_by = "human"
+reviewed = true
+
+[[questions.evidence]]
+doc = "example:rulebook:2nd@2026-01-01"
+start = 419
+end = 435
+page = 2
+check = "06cfcdafb431"
+
+[questions.old]
+answer = "4+。"
+
+[[questions.old.evidence]]
+doc = "example:rulebook:1st@2024-03-01"
+start = 214
+end = 230
+page = 2
+check = "6ef03c75269f"
