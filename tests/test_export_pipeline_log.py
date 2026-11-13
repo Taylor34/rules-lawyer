@@ -587,6 +587,35 @@ def test_scrub_windows_home_path(text, expected) -> None:
     assert epl.Scrubber()(text) == expected
 
 
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        # 前三種寫法：前面緊接點或連字號時不算
+        ("./home/dana", "./home/dana"),
+        ("-/Users/dana", "-/Users/dana"),
+        ("./mnt/c/Users/dana", "./mnt/c/Users/dana"),
+        # 第四種寫法：前面緊接點或連字號時照樣清除
+        (".C:\\Users\\dana", ".~"),
+        ("-C:\\Users\\dana", "-~"),
+        ("-c:/users/dana/x", "-~/x"),
+        # 第四種寫法：前面緊接 ASCII 英數字或底線時不算
+        ("xC:\\Users\\dana", "xC:\\Users\\dana"),
+        ("1C:\\Users\\dana", "1C:\\Users\\dana"),
+        ("_C:\\Users\\dana", "_C:\\Users\\dana"),
+        # 網址的 s: 不是磁碟代號
+        ("https://users/dana", "https://users/dana"),
+        # 不算第四種寫法時，後面的 /Users/<帳號> 仍是第二種寫法
+        ("xC:/Users/dana", "xC:~"),
+        # 前面是中文或全形標點時照樣清除
+        ("放在C:\\Users\\dana\\x", "放在~\\x"),
+        ("（D:\\Users\\dana）", "（~）"),
+    ],
+)
+def test_scrub_home_path_leading_boundary_differs_by_form(text, expected) -> None:
+    """scripts/README.md 寫明的前方邊界：前三種與第四種寫法排除的字元不同。"""
+    assert epl.Scrubber()(text) == expected
+
+
 def test_scrub_home_path_limits_need_explicit_scrub() -> None:
     """scripts/README.md 寫明的限制：這些帳號認不出來，要用 --scrub 指定。"""
     text = "/home/王小明/x、C:\\Users\\Dana Example\\x、/media/dana/disk"
