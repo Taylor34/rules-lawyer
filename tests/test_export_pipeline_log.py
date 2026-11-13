@@ -576,55 +576,88 @@ def test_scrub_home_path_keeps_text_after_account(text, expected) -> None:
     ("text", "expected"),
     [
         ("在 /mnt/c/Users/dana/repo 底下", "在 ~/repo 底下"),
+        # /mnt/<磁碟>/ 後面的 Users 不分大小寫
         ("/mnt/d/users/dana", "~"),
-        ("C:\\Users\\dana\\repo", "~\\repo"),
-        ("c:/users/dana，其餘不動", "~，其餘不動"),
-        # log 裡跳脫過的反斜線
-        ("D:\\\\Users\\\\dana\\\\x", "~\\\\x"),
+        ("放在/mnt/c/Users/dana，其餘不動", "放在~，其餘不動"),
     ],
 )
-def test_scrub_windows_home_path(text, expected) -> None:
+def test_scrub_wsl_mount_home_path(text, expected) -> None:
     assert epl.Scrubber()(text) == expected
 
 
 @pytest.mark.parametrize(
-    ("text", "expected"),
+    "text",
     [
-        # 前三種寫法：前面緊接點或連字號時不算
-        ("./home/dana", "./home/dana"),
-        ("-/Users/dana", "-/Users/dana"),
-        ("./mnt/c/Users/dana", "./mnt/c/Users/dana"),
-        # 第四種寫法：前面緊接點或連字號時照樣清除
-        (".C:\\Users\\dana", ".~"),
-        ("-C:\\Users\\dana", "-~"),
-        ("-c:/users/dana/x", "-~/x"),
-        # 第四種寫法：前面緊接 ASCII 英數字或底線時不算
-        ("xC:\\Users\\dana", "xC:\\Users\\dana"),
-        ("1C:\\Users\\dana", "1C:\\Users\\dana"),
-        ("_C:\\Users\\dana", "_C:\\Users\\dana"),
-        # 網址的 s: 不是磁碟代號
-        ("https://users/dana", "https://users/dana"),
-        # 不算第四種寫法時，後面的 /Users/<帳號> 仍是第二種寫法
-        ("xC:/Users/dana", "xC:~"),
-        # 前面是中文或全形標點時照樣清除
-        ("放在C:\\Users\\dana\\x", "放在~\\x"),
-        ("（D:\\Users\\dana）", "（~）"),
+        "C:\\Users\\dana\\repo",
+        "c:\\users\\dana，其餘不動",
+        # log 裡跳脫過的反斜線
+        "D:\\\\Users\\\\dana\\\\x",
+        # 磁碟代號前面是什麼都一樣不清
+        ".C:\\Users\\dana",
+        "-C:\\Users\\dana",
+        "xC:\\Users\\dana",
+        "放在C:\\Users\\dana\\x",
+        "（D:\\Users\\dana）",
+        # 正斜線但 users 是小寫：不是 /Users/<帳號> 的寫法
+        "c:/users/dana/x",
     ],
 )
-def test_scrub_home_path_leading_boundary_differs_by_form(text, expected) -> None:
-    """scripts/README.md 寫明的前方邊界：前三種與第四種寫法排除的字元不同。"""
-    assert epl.Scrubber()(text) == expected
+def test_scrub_windows_native_path_is_kept(text) -> None:
+    """scripts/README.md 寫明的限制：Windows 原生路徑不清，原樣保留。"""
+    assert epl.Scrubber()(text) == text
+
+
+def test_scrub_windows_path_with_forward_slashes_matches_users_form() -> None:
+    """正斜線的 C:/Users/<帳號> 裡有 /Users/<帳號>，前面的冒號不在前方邊界內，照樣清除。"""
+    scrubber = epl.Scrubber()
+    assert scrubber("C:/Users/dana/repo") == "C:~/repo"
+    assert scrubber("xC:/Users/dana") == "xC:~"
+
+
+HOME_FORMS = ["/home/dana", "/Users/dana", "/mnt/c/Users/dana"]
+
+
+@pytest.mark.parametrize("path", HOME_FORMS)
+@pytest.mark.parametrize("before", ["x", "Z", "9", "_", ".", "-"])
+def test_scrub_home_path_kept_after_ascii_word_dot_or_hyphen(before, path) -> None:
+    """三種寫法共用同一條前方邊界：緊接 ASCII 英數字、底線、點、連字號時不清。"""
+    text = f"{before}{path}/x"
+    assert epl.Scrubber()(text) == text
+
+
+@pytest.mark.parametrize("path", HOME_FORMS)
+@pytest.mark.parametrize("before", ["", " ", "在", "（", "，", ":", "=", '"', "("])
+def test_scrub_home_path_replaced_after_anything_else(before, path) -> None:
+    """三種寫法共用同一條前方邊界：字串開頭，或緊接其他字元時照樣清除。"""
+    assert epl.Scrubber()(f"{before}{path}/x") == f"{before}~/x"
+
+
+def test_scrub_url_path_is_not_home() -> None:
+    text = "https://users/dana、https://example.com/mnt/c/Users/dana/x"
+    assert epl.Scrubber()(text) == text
 
 
 def test_scrub_home_path_limits_need_explicit_scrub() -> None:
     """scripts/README.md 寫明的限制：這些帳號認不出來，要用 --scrub 指定。"""
-    text = "/home/王小明/x、C:\\Users\\Dana Example\\x、/media/dana/disk"
-    assert epl.Scrubber()(text) == "/home/王小明/x、~ Example\\x、/media/dana/disk"
-    scrubber = make_scrubber(
+    scrubber = epl.Scrubber()
+    # 帳號開頭是點或連字號：整段不清
+    for text in ["/home/.dana/x", "/Users/-dana/x", "/mnt/c/Users/.dana/x"]:
+        assert scrubber(text) == text
+    # 非 ASCII 開頭的帳號整段不清；含空白的只清到空白為止；其他位置的帳號不清
+    text = (
+        "/home/王小明/x、/Users/Dana Example/x、/media/dana/disk、"
+        "C:\\Users\\dana\\x、\\\\wsl$\\Demo\\home\\dana"
+    )
+    assert scrubber(text) == (
+        "/home/王小明/x、~ Example/x、/media/dana/disk、"
+        "C:\\Users\\dana\\x、\\\\wsl$\\Demo\\home\\dana"
+    )
+    explicit = make_scrubber(
         王小明="<redacted>", Example="<redacted>", dana="<redacted>"
     )
-    assert (
-        scrubber(text) == "/home/<redacted>/x、~ <redacted>\\x、/media/<redacted>/disk"
+    assert explicit(text) == (
+        "/home/<redacted>/x、~ <redacted>/x、/media/<redacted>/disk、"
+        "C:\\Users\\<redacted>\\x、\\\\wsl$\\Demo\\home\\<redacted>"
     )
 
 

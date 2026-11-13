@@ -9,6 +9,8 @@
 python3 -I scripts/export_pipeline_log.py
 ```
 
+**JSONL 預設不在版控裡**：由人在 milestone check 時自己跑，要不要 commit 也由人決定。`tasks.jsonl` 含審閱紀錄的「筆記」全文，commit 前先讀過，有不該進版控的內容就不要 commit。
+
 | 檔案 | 一筆代表 | 來源 |
 |---|---|---|
 | `tasks.jsonl` | 專案內的一張任務 | Asana 評論 |
@@ -24,4 +26,4 @@ python3 -I scripts/export_pipeline_log.py
 - **兩個檔的時間基準不同**：`tasks.jsonl` 是 UTC，`runs.jsonl` 是執行 pipeline 那台機器的本地時間（沒有時區）。
 - **`runs.jsonl` 只有常駐模式的執行紀錄。** 互動模式或單一任務模式做的任務不會寫 log，在這裡沒有紀錄，但評論仍在 `tasks.jsonl`。
 - **匯出時還在執行的那一次**，`ended_at`、`exit_code`、`outcome` 等欄位是 `null`，下次匯出才會補上。
-- 這是快照：內容是匯出當下的狀態，匯出時間看 git 歷史。
+- 這是快照：內容是匯出當下的狀態。有 commit 的話，匯出時間看 git 歷史。
