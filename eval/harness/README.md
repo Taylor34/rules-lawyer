@@ -140,6 +140,6 @@ def provider(doc_id: str) -> TextLayer | None:
 - **空白字元以 `str.isspace()` 為準。** `\x1c`–`\x1f` 也算空白，所以位置不能以文字層裡的 `\x1e` 開頭或結尾；`\x07`、`\x08` 不算。
 - **退役的題目只檢查結構，並計入 split 樣式。** 類型的必要條件、配額、位置都不檢查，文件也可以不在 `[[documents]]`。
 - **配額預設只檢查上限。** 評測集是分批標註的，未達配額不算錯；定版時用 `--full-quota`。
-- **退役 test 題之後補題，dev 會超過配額。** 依 dev、dev、test 的樣式，新題是 dev，該類型的 dev 就比配額多 1 題，validator 會報 `quota-exceeded`。ADR-0001 沒有規定這種情況怎麼處理，要由人決定。
+- **退役 test 題之後補題，dev 會超過配額。** 依 dev、dev、test 的樣式，新題是 dev，該類型的 dev 就比配額多 1 題，validator 會報 `quota-exceeded`。ADR-0001 沒有規定這種情況怎麼處理；裁決見 T12 的 Asana 評論（2026-11-13）：先維持報錯，實際遇到時再修訂 ADR-0001。
 - **`old` 只要存在就要有 `answer`。** `old.evidence` 只有 `version` 類必填。
 - **不檢查 `id` 是否連號、`[[documents]]` 是否有沒被引用的文件。** ADR-0001 沒有要求。
