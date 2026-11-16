@@ -21,6 +21,9 @@ build-backend = "uv_build"
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = ["--import-mode=importlib"]
+# 評測框架放在 eval/harness/，不在 src/ 的套件內；把 repo 根目錄加進 sys.path，
+# 測試才能 import eval.harness（指令列用 python -m 時，目前目錄本來就在 sys.path）。
+pythonpath = ["."]
 
 [tool.ruff]
 target-version = "py314"
