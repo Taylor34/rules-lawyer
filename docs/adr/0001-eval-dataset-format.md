@@ -6,6 +6,8 @@
 > 本 ADR 分兩次完成。T08 寫「文字層」一節（PDF 解析器選型）。T09 補上「評測集格式」一節，並依逐頁查證的結果更正「已知缺口」的頁碼。
 >
 > 2026-11-12 修訂（T10 之後）：補上舊版位置的替代位置，並釐清 `as_of` 的依據。理由與數據見文末「修訂紀錄」。
+>
+> 2026-11-13 修訂（T11）：新增「datasheet 文字層（T11）」一節，寫入 renderer `datasheet-text-v1` 的定義。既有的決定沒有更動，說明見文末「修訂紀錄」。2026-11-14 依驗證結果更正這一節與程式不一致的 4 處並補上沒寫到的規則，程式與輸出不變。
 
 ## 背景
 
@@ -480,6 +482,429 @@ label = "名稱相近的 Ambuscade 能力"
 - 加入多跳題或英文題：新增 `type` 或 `lang` 的值。
 - T10 的標註耗時明顯超出估計：檢討必填欄位，例如 `question_vague` 與替代位置。
 
+## datasheet 文字層（T11）
+
+第 1 節寫明 datasheet 的 renderer 代號由 T11 定義。這一節是那份定義：Wahapedia 匯出的 CSV 怎麼轉成每張 datasheet 一份的文字層，代號 `datasheet-text-v1`。
+
+- 這一節與 `src/rules_lawyer/ingest/` 的現行程式（`psv.py`、`htmltext.py`、`wahapedia.py`、`textlayer.py`）描述的是同一件事。renderer 的規則改變時，兩邊要一起改，並換代號。
+- PDF 的文字層不受這一節影響，仍依「文字層（T08）」與第 1 節。
+
+### 背景
+
+- datasheet 的來源不是排版好的文件，而是 Wahapedia 的資料匯出：一個快照是一個目錄，裡面是以 ID 互相連結的 CSV，說明類的欄位是 HTML 片段。文字層是 renderer 排出來的，沒有原本的版面可以照抄，版面本身就是要決定的事。
+- 文字層是評測集位置的座標系。版面一改，`text[start:end]` 指到的文字就不同，所以版面要像 PDF 的抽取參數一樣固定，並用代號標示。
+- T11 的任務卡沒有指定版面，也沒有指定下表的幾項選型。T11 實作後在 PR #25 列出替代方案，2026-11-13 由人裁決：9 項全部採用實作時的做法。
+
+### 比較的方案
+
+粗體是採用的方案。數據是對兩個快照（11th 的 `20261030T221916`、10th 的 `20260613T120241`）與 T11 的輸出做的統計，只有筆數，不含原文。
+
+| # | 決策 | 方案 | 優點 | 缺點 | 數據 |
+|---|---|---|---|---|---|
+| 1 | 表格（數值、武器）的排法 | **一列排成一行，每個值前面帶欄位標籤** | 每一行都能單獨讀懂，切塊把表格切開也不會掉標頭 | 標籤重複，字元數較多 | 沒有量測對檢索的影響：T11 時還沒有檢索流程 |
+| | | 標頭列加數值列 | 精簡，接近卡片 | 切塊切在表格中間時，數值列沒有標頭 | |
+| | | Markdown 表格 | LLM 熟悉 | 同上，而且多出對齊用的符號 | |
+| 2 | 連到 `Abilities.csv` 的能力（Core、Faction） | **只列名稱與參數** | 與卡片相同；說明不會在上千張卡重複 | 陣營規則的全文不在語料裡 | 連結列：11th 3,315 列、10th 3,556 列。`Abilities.csv` 單筆說明最長 9,361 字元（11th）、9,429 字元（10th）；一張 datasheet 全文的中位數是 1,749 與 1,756 字元 |
+| | | 每張卡展開全文 | 一張卡就能回答 | 同一段文字重複上千次，檢索結果會被重複的段落占滿 | |
+| | | 另外產生「陣營規則」文件 | 不重複又查得到 | 超出「一張 datasheet 一份文件」的範圍，要另外定文件 ID | |
+| 3 | datasheet 自己的能力的 `type` | **不輸出** | 不需要對照表 | 看不出某條能力屬於哪一類 | 11th：3,119 列、7 種值，其中 2 種含西里爾字母（188 列）。10th：3,602 列、7 種值，其中 3 種含西里爾字母（275 列） |
+| | | 當成小標題輸出 | 保留分類 | 含西里爾字母的值要另外維護對照表 | |
+| 4 | 段落順序 | **名稱與陣營 → 數值 → 武器 → 能力 → 武器選項 → 編制 → 點數 → 載運 → Leader → 關鍵字 → 背景敘述** | 接近網站上的卡片 | 沒有量測過對檢索的影響 | 段落範圍都記在 `sections`，切塊時可以重排或丟掉段落，不必改文字層 |
+| | | 其他順序 | | | |
+| 5 | 背景敘述（`legend`） | **放進文字層，獨立成最後一段** | 文字層完整；切塊時可以依 `sections` 丟掉 | 與規則無關的文字進入語料 | 有背景敘述的 datasheet：11th 1,121 張（共 1,513 張）、10th 1,220 張（共 1,712 張） |
+| | | 不放 | 語料較小 | 之後想用就要改 renderer、換代號 | |
+| 6 | Leader 關係 | **兩個方向都列**（本單位可以加入哪些單位；哪些單位可以加入本單位） | 兩種問法都查得到 | 反方向那一行的標籤是 renderer 自己寫的英文，不是來源的用語 | 有 `leader` 段落的 datasheet：11th 372 張、10th 413 張。有 `attached_by` 段落的：281 張、297 張 |
+| | | 只列來源有的方向 | 不加自己的用語 | 從被帶領的單位查不到誰能帶它 | |
+| 7 | 欄位內分隔字元的跳脫 | **不認引號；欄位數對不上就報錯；字元參照在轉純文字時解碼** | 與實測的格式一致，不猜測 | 來源日後改用別的跳脫方式時要改程式（會先報錯，不會默默解析錯） | 見下方「第 7 項的依據」 |
+| | | RFC 4180 的引號 | 標準做法 | 來源的欄位內換行沒有加引號，代表匯出端沒有引號機制；開頭剛好是 `"` 的欄位會被誤判 | |
+| | | 反斜線跳脫 | | 沒有依據 | 兩個快照都沒有反斜線 |
+| 8 | 文字層的存放 | **每份文件一個 `.txt` 加一個 `.json`** | `sha256sum` 可以直接核對；重跑單一來源不必合併索引 | 檔案多 | 3,228 份文件、6,456 個檔案，內容合計 18,506,375 位元組（`du` 約 26 MB） |
+| | | 每個快照一個 JSONL | 檔案少 | 文字包在 JSON 裡，不能直接用 `sha256sum` 核對 | |
+| 9 | 納入範圍 | **只有 datasheet 與它的子表** | 符合「一張 datasheet 一份文件」 | Stratagems、Enhancements、Detachment abilities 不在語料裡 | 快照裡的 CSV：11th 22 個、10th 20 個，renderer 讀其中 13 個 |
+| | | 一併納入 | 涵蓋更多題目 | 那些是陣營層級的內容，不屬於任何一張 datasheet，要另外定文件 ID | |
+
+第 2 項的補充（不分大小寫比對名稱；找得到名稱不代表有完整的說明，沒有逐條確認）。分母是文字層實際輸出的不重複名稱數，名稱的取法見「版面」的 `abilities`：
+
+| 連結能力的 `type` | 11th | 10th |
+|---|---|---|
+| Core：名稱出現在同版次 Core Rules 文字層的數量 | 14 個中的 13 個 | 11 個中的 11 個 |
+| Faction：名稱出現在同版次 Core Rules 文字層的數量 | 42 個中的 2 個 | 38 個中的 0 個 |
+
+- Core 的名稱全部是查 `Abilities.csv` 得到的。
+- Faction 的名稱有兩個來源：查 `Abilities.csv` 得到的有 39 個（11th）、35 個（10th）；另外兩個快照各有 5 列連結列用的是列自己的 `name`，各是 3 個名稱，都不在查表得到的名稱裡。
+
+第 7 項的依據：
+
+| 項目 | 11th | 10th |
+|---|---|---|
+| 檔頭有 BOM | 全部 22 個檔案 | 全部 20 個檔案 |
+| 每一筆的結尾是分隔字元加 CRLF | 全部 116,121 筆 | 全部 167,320 筆 |
+| 以 `"` 開頭的欄位 | 0 | 0 |
+| 內含換行的欄位（都沒有加引號） | 12 個，分布在 4 個檔案 | 1 個 |
+| 內含分隔字元的字元參照或反斜線的欄位 | 0 | 0 |
+| 以「標頭欄位數 N，每 N 個一筆」解析後，每筆之後都接著換行 | 全部成立 | 全部成立 |
+
+兩個快照附的 Export Data Specs 對檔案格式的說明只有一句：以 `|` 分隔的 CSV，UTF-8 編碼。用關鍵字（quote、escape、BOM、line break、newline）查過它的英文說明，沒有引號、跳脫或欄位內換行的規定。
+
+### 決定
+
+採用上表粗體的 9 項，renderer 代號 `datasheet-text-v1`。以下是完整定義。
+
+#### 文件與文件 ID
+
+- `Datasheets.csv` 的一筆是一張 datasheet，轉成一份文件。
+- 完整文件 ID 依第 2 節，是 `<id_prefix>:<datasheet_id>@<版本>`：
+  - `id_prefix`：`corpus.toml` 裡該快照的 `id_prefix`，例如 `wahapedia:11th`。
+  - `datasheet_id`：`Datasheets.csv` 的 `id`，照原樣使用。同一個快照裡 `id` 重複時報錯。
+  - 版本：`Last_update.csv` 的時間戳換成 `YYYYMMDDTHHMMSS`，例如 `2026-10-30 22:19:16` 換成 `20261030T221916`。它必須與快照目錄名相同，不同就報錯。`Last_update.csv` 必須剛好一筆。
+  - 時間戳去掉頭尾空白後，必須能依 `YYYY-MM-DD HH:MM:SS` 解析成日期時間，解析不了就報錯；不是做字元替換。
+- ID 以 `:` 與 `@` 分開的每一段只能用 `[0-9A-Za-z._-]`，也不能是 `.` 或 `..`，不符就報錯。第 2 節只規定版本的字元；邏輯 ID 的每一段比照辦理，因為 ID 會直接變成檔案路徑，而 `datasheet_id` 來自語料。
+- 這個檢查是把整個 ID 切開後逐段做的，`datasheet_id` 不另外當成一段：裡面有 `@` 會報錯，有 `:` 則會被當成多一段，存檔時多一層目錄。兩個快照的 `id` 都是 9 位數字。
+
+#### 來源檔與解析
+
+renderer 讀快照目錄裡的 13 個檔案。每張 datasheet 的紀錄都把這 13 個檔案列為來源，順序與下表相同。
+
+| 檔案 | 必要欄位 | 用在哪裡 |
+|---|---|---|
+| `Last_update.csv` | `last_update` | 版本 |
+| `Factions.csv` | `id` | 陣營名稱 |
+| `Source.csv` | `id` | 出處，只寫進紀錄的 `publication` |
+| `Datasheets.csv` | `id` | 每筆一份文件；`header`、`abilities`（Damaged）、`composition`（`loadout`）、`transport`、`leader`、`legend` |
+| `Datasheets_models.csv` | `datasheet_id` | `profiles` |
+| `Datasheets_wargear.csv` | `datasheet_id` | `wargear` |
+| `Datasheets_abilities.csv` | `datasheet_id` | `abilities` |
+| `Abilities.csv` | `id` | 連結能力的名稱 |
+| `Datasheets_options.csv` | `datasheet_id` | `options` |
+| `Datasheets_unit_composition.csv` | `datasheet_id` | `composition` |
+| `Datasheets_models_cost.csv` | `datasheet_id` | `points` |
+| `Datasheets_leader.csv` | `leader_id`、`attached_id` | `leader`、`attached_by` |
+| `Datasheets_keywords.csv` | `datasheet_id` | `keywords` |
+
+- 缺任何一個檔案或上表的必要欄位就報錯。其他欄位不存在時當成空值，例如 10th 的 `Datasheets.csv` 沒有 `is_support`。
+- 快照裡的其他檔案（Stratagems、Enhancements、Detachment 等）不讀。
+- 子表的列對應不到任何 datasheet 時略過，筆數記在執行統計裡。`Datasheets_leader.csv` 的列只要有一邊對應不到就略過。
+- ingest 另外拿 `corpus.toml` 與快照 manifest 記錄的時間戳、各檔 sha256、陣營數、datasheet 數來核對（設定檔有寫的項目才核對），不符就報錯。
+  - `corpus.toml`：`version`（時間戳原文）、`factions`（`Factions.csv` 不重複的 `id` 數）、`datasheets`（`Datasheets.csv` 的筆數）。
+  - manifest（`corpus.toml` 的 `manifest` 指到的檔案）：上表 13 個檔的 sha256。
+  - `corpus.toml` 的 `format`、`delimiter`、`encoding` 必須是 `csv`、`|`、`utf-8-sig`，不是就報錯。renderer 只支援這一種格式。
+
+檔案之間用這些欄位連結：
+
+| 欄位 | 對到 |
+|---|---|
+| 子表（上表必要欄位是 `datasheet_id` 的 7 個檔）的 `datasheet_id` | `Datasheets.csv` 的 `id` |
+| `Datasheets_leader.csv` 的 `leader_id`、`attached_id` | `Datasheets.csv` 的 `id` |
+| `Datasheets.csv` 的 `faction_id` | `Factions.csv` 的 `id` |
+| `Datasheets.csv` 的 `source_id` | `Source.csv` 的 `id` |
+| `Datasheets_abilities.csv` 的 `ability_id` | `Abilities.csv` 的 `id` |
+| `Abilities.csv` 的 `faction_id` | 與 datasheet 的 `faction_id` 比對，用來挑同陣營的那一筆 |
+
+- 比對用欄位的原始字串，要完全相同：不去空白，不轉大小寫，也不轉純文字。
+- `Factions.csv`、`Source.csv` 的 `id` 重複時取最後一筆（兩個快照都沒有重複）。`Abilities.csv` 的 `id` 會重複（兩個快照各有 13 個 `id` 不只一筆），取法見「版面」的 `abilities`。
+- 內容是 `true` 或 `false` 的欄位（`is_support`、`is_faction_keyword`、`virtual`）：原始字串剛好是小寫的 `true` 才算是，其他的值與沒有這個欄位都算不是。
+
+解析規則：
+
+- 編碼是 UTF-8，不是合法的 UTF-8 就報錯。檔頭有 BOM 就去掉，不算進第一個欄位名稱；沒有 BOM 也接受。
+- 每個欄位（含標頭列）後面都有一個分隔字元 `|`，所以一筆的結尾是 `|` 加換行。
+- 標頭列是檔案的第一個實體行（到第一個 LF 為止，去掉行尾的一個 CR），由它決定欄位數 N。整個檔案用 `|` 切開，前 N 個是欄位名稱，之後每 N 個一筆。
+- 標頭列與每一筆之後，如果後面還有下一筆，必須接著換行（CRLF 或 LF），否則報錯，不猜測。單獨的 CR 不算換行。這個換行不屬於任何欄位；只去掉這一個，再後面的字元（包括更多的換行）都算下一筆第一個欄位的內容。
+- 最後一筆的最後一個 `|` 之後，可以是一個換行（CRLF 或 LF），也可以直接是檔尾，兩種都接受。除此之外還有別的內容（第二個換行、不完整的一筆）就報錯。只有標頭列、沒有資料的檔案也合法，結果是 0 筆，標頭列之後同樣可以是一個換行或直接檔尾。兩個快照的檔案都以 `|` 加 CRLF 結尾；直接檔尾與 LF 只有自編的假資料測過。
+- 沒有引號機制，`"` 是字面值。欄位裡可以有換行，一筆因此可以跨好幾個實體行。Python 的 `csv` 模組會把這種換行當成列尾，所以不用它。
+- 欄位裡不能有字面的 `|`。要表示它只能寫成 HTML 字元參照（例如 `&#124;`），在轉純文字時解碼。
+- 標頭列的結尾不是 `|`（空檔案也算）、欄位名稱是空字串或重複，都報錯。欄位名稱不去空白，只有空白字元的名稱不算空字串。
+- 這一層不處理欄位的值：不去空白，也不解碼 HTML。
+
+#### 欄位值轉純文字
+
+欄位的值是 HTML 片段，輸出前轉成純文字行。剖析用 Python 標準函式庫的 `html.parser.HTMLParser`（`convert_charrefs=True`）：哪些字元算標籤、標籤名稱轉成小寫、字元參照怎麼解碼、不完整的標籤怎麼處理，都以它的結果為準。每個值各用一個新的剖析器，整個值餵進去後呼叫 `close()`，再結束最後一行。
+
+- `<br>` 與區塊標籤斷行。區塊標籤是 `p`、`div`、`ul`、`ol`、`li`、`table`、`thead`、`tbody`、`tfoot`、`tr`、`h1` 到 `h6`、`blockquote`、`pre`、`hr`、`dl`、`dt`、`dd`。
+  - 區塊標籤在起始標籤與結束標籤都斷行，所以結束標籤後面的文字會另起一行。
+  - `<br>` 只認起始標籤（含 `<br/>`）；寫成結束標籤的 `</br>` 不斷行，只去掉標籤。
+  - 斷行是結束目前這一行。空行會丟掉，所以連續好幾次斷行的效果與一次相同。
+- `<li>` 的第一行前面加 `- `：從 `<li>` 的起始標籤開始，到它的結束標籤為止，第一個有內容的行加，之後的行不加；中間沒有內容就不加。
+  - 做法是一個記號：`<li>` 的起始標籤斷行後設定記號，下一個有內容的行加上 `- ` 並取消記號，`</li>` 也取消記號。記號只有一個，巢狀的 `<li>` 不分層。
+  - `- ` 加在整行（儲存格相接之後）的最前面。單行用法也照加。
+- 表格儲存格（`td`、`th`）：起始標籤在目前這一行開一個新的儲存格，結束標籤不做事。一行結束時，每個儲存格各自整理空白，空的略過，其餘用「空白、`|`、空白」相接。
+- 行內標籤只去掉標籤、保留文字：`a`、`b`、`i`、`u`、`s`、`em`、`strong`、`span`、`sub`、`sup`、`small`、`font`、`img`。
+- `<script>`、`<style>` 的內容整段丟掉，標籤本身不斷行。
+- 不在以上清單的標籤一樣只去掉標籤、保留文字，並把標籤名稱與起始標籤的次數記在執行統計裡，讓人檢查有沒有文字被當成標籤吃掉。次數是每轉換一次算一次，同一個值轉換好幾次就會重複計數。
+- 註解（`<!-- … -->`）、宣告（`<!DOCTYPE …>`）、處理指令（`<?…>`）與 `<![CDATA[…]]>` 整段丟掉。
+- 字元參照解碼（`&amp;`、`&nbsp;`、`&#124;` 等）。
+- 欄位值裡字面的換行（CR、LF）與 tab 是空白，不斷行。
+- 每一行的連續空白收成一個半形空白，頭尾去掉，空行丟掉。空白依 Python `str.split()` 的定義，包含 tab、換行、不換行空白（U+00A0）與 U+001C 到 U+001F。所以轉出來的每一行都不含換行類字元，文字層裡的換行只有 renderer 自己加的 `\n`。
+- 值裡沒有 `<` 也沒有 `&` 時不經過剖析器，直接整理空白，結果是一行（或沒有內容）。這只是比較快，結果與經過剖析器相同。
+
+兩個快照在 renderer 會轉成文字的欄位裡，實際出現的標籤只有 `br`、區塊標籤 `div`、`ul`、`li`、行內標籤 `b`、`i`、`u`、`span`，以及 10th 的 `ky`（不在清單裡，17 個）。表格、註解、`</br>`、字面的換行在這些欄位裡都沒有出現，對應的規則只有自編的假資料測過。
+
+用法有兩種：
+
+- **多行**：說明類的欄位，一個值可以轉成好幾行。用在能力的 `description`、`damaged_description`、武器選項與編制的 `description`、`loadout`、`transport`、`leader_head`、`leader_footer`、`legend`。
+- **單行**：其餘的值（名稱、數值、關鍵字等）。轉出好幾行時用一個半形空白相接。
+
+#### 版面
+
+- 一份文件由數個段落組成。段落依下表的固定順序輸出，沒有內容的段落省略；有標題行的段落，內容全空時連標題行一起省略。
+- 段落內的各行以 `\n` 相接，段落之間空一行（`\n\n`），文件以一個 `\n` 結尾。一個段落都沒有時文字是空字串，`sections` 是空清單；兩個快照都沒有這種 datasheet。
+- 表格的一列排成一行。每個值寫成「標籤、空白、值」，值與值之間用「空白、`|`、空白」相接。空的值連同標籤省略；有附註的兩個值（`Inv Sv`、`Base`）另有規則，見下方的 `profiles`。
+- 「空」都是轉成純文字之後判斷的：只有空白或只有標籤的值算空的。例外是 `ability_id`，它看原始字串是不是空字串。
+- 「名稱、冒號、空白、內容」這種寫法（`profiles`、`wargear` 的每一行，datasheet 自己的能力與 Damaged 的第一行）：名稱與內容只有一邊有值時，只寫有值的那一邊，沒有冒號；兩邊都沒有值就沒有這一行。
+- 標題行與標籤是 renderer 寫定的英文，下表與下方清單列出的就是全部。
+
+| 順序 | `name` | 標題行 | 來源 |
+|---|---|---|---|
+| 1 | `header` | 無 | `Datasheets.csv` 的 `name`、`role`；`Factions.csv` 的 `name` |
+| 2 | `profiles` | `Profiles` | `Datasheets_models.csv` |
+| 3 | `wargear` | `Wargear` | `Datasheets_wargear.csv` |
+| 4 | `abilities` | `Abilities` | `Datasheets_abilities.csv`、`Abilities.csv`；`Datasheets.csv` 的 `damaged_w`、`damaged_description` |
+| 5 | `options` | `Wargear options` | `Datasheets_options.csv` |
+| 6 | `composition` | `Unit composition` | `Datasheets_unit_composition.csv`；`Datasheets.csv` 的 `loadout` |
+| 7 | `points` | `Points` | `Datasheets_models_cost.csv` |
+| 8 | `transport` | `Transport` | `Datasheets.csv` 的 `transport` |
+| 9 | `leader` | `Leader`；`is_support` 是 `true` 時為 `Support` | `Datasheets.csv` 的 `leader_head`、`leader_footer`；`Datasheets_leader.csv` |
+| 10 | `attached_by` | 無 | `Datasheets_leader.csv` |
+| 11 | `keywords` | 無 | `Datasheets_keywords.csv` |
+| 12 | `legend` | `Legend` | `Datasheets.csv` 的 `legend` |
+
+各段落的內容（`<…>` 代表欄位的值）：
+
+- **`header`**：依序是單位名稱（`Datasheets.csv` 的 `name`）、`Faction: <陣營名稱>`（`Factions.csv` 的 `name`）、`Role: <role>`，各一行。值是空的那一行省略；找不到陣營時沒有 `Faction:` 那一行。
+- **`profiles`**：每個 model 一行，`<name>: ` 後面接數值。
+  - 數值依序是 `M`、`T`、`Sv`、`W`、`Ld`、`OC`、`Inv Sv`、`Base`。前 6 個的標籤就是欄位名稱；`Inv Sv` 取自欄位 `inv_sv`，`Base` 取自 `base_size`。
+  - `Inv Sv` 與 `Base` 的附註（`inv_sv_descr`、`base_size_descr`）放在值後面的括號裡，中間一個空白，例如 `Base 32mm (oval)`。
+  - 值空白而附註有值時，寫成「標籤、空白、括號附註」，例如 `Base (oval)`。值與附註都空白才連同標籤省略。11th 有 3 張 datasheet 的 `Base` 是這種寫法，10th 沒有；`Inv Sv` 在兩個快照都沒有這種情況。
+  - `name` 空白時只有數值（11th 20 列、10th 22 列）。
+- **`wargear`**：每件武器一行，`<name>: ` 後面接數值。
+  - 武器的規則（`description`）有值時，名稱寫成 `<name> [<description>]`。
+  - 數值依序是 `Dice`、`Range`、`A`、技能、`S`、`AP`、`D`，分別取自欄位 `dice`、`range`、`A`、`BS_WS`、`S`、`AP`、`D`。
+  - 技能的標籤依 `type` 轉成純文字後的值決定：`Ranged` 是 `BS`，`Melee` 是 `WS`，其他（含大小寫不同的寫法）是 `BS/WS`。兩個快照裡具名武器的 `type` 只有 `Ranged` 與 `Melee`。
+  - `name` 空白的列略過，這種列是佔位用的。它不只出現在沒有武器的 datasheet：11th 有 38 列、分布在 22 張 datasheet，其中 14 張沒有具名武器（所以沒有 `wargear` 段落），另外 8 張有；10th 有 48 列、32 張，其中 19 張沒有具名武器，另外 13 張有。
+- **`abilities`**：依序是連結的能力、datasheet 自己的能力、Damaged。連結的能力一律排在自己的能力前面，不看 `line`；11th 有 1 張 datasheet 依 `line` 是自己的能力在前，輸出時仍然是連結的能力在前，10th 沒有這種情況。
+  - 連結的能力（`ability_id` 有值）：依該列的 `type` 分組，一組一行，`<type>: <名稱與參數>, <名稱與參數>, …`。兩個快照的 `type` 都只有 `Core` 與 `Faction`；`type` 空白時用 `Abilities`。只列名稱與參數，不展開說明；連結列的 `model`、`description` 不輸出。
+  - 「名稱與參數」是名稱、一個空白、該列的 `parameter`；沒有 `parameter` 時只有名稱。同一組內「名稱與參數」整串相同的項目只留第一個，所以同名但參數不同的會各列一次。
+  - 組的順序：這張 datasheet 的列依 `line` 排序後，各個 `type` 第一次出現的順序，不是固定的。被略過的列（查不到名稱）不算出現，整組都被略過就沒有那一行。兩種都有的 datasheet 裡，11th 有 1,016 張是 `Core` 在前、8 張是 `Faction` 在前；10th 是 1,156 張與 24 張。
+  - 連結能力的名稱：先用該列自己的 `name`；沒有時依 `ability_id` 查 `Abilities.csv`。同一個 `id` 有好幾筆（各陣營各一筆）時，先取 `faction_id` 與 datasheet 的 `faction_id` 相同的第一筆，沒有同陣營的就取檔案裡的第一筆。查不到的略過，筆數記在執行統計裡；查到但名稱是空的也略過，不計入統計。
+  - 兩個快照裡，`Abilities.csv` 同一個 `id` 的各筆名稱都相同，所以取哪一筆不影響這兩個快照的輸出。「先取同陣營」這條規則只有自編的假資料測過。
+  - datasheet 自己的能力（`ability_id` 空白）：`<name> <parameter> (<model>): ` 後面接說明（`description`）的第一行，說明的其餘各行接在下面。`name`、`parameter`、`(<model>)` 三個部分裡有值的用一個空白相接，空白的省略；兩個快照裡自己的能力都沒有 `parameter` 與 `model`，所以實際上只有 `<name>: `。`type` 不輸出。
+  - Damaged（`damaged_description` 有值時）：`Damaged (<damaged_w> wounds remaining): ` 後面接說明的第一行，其餘各行接在下面。`damaged_w` 空白時標題是 `Damaged`。
+- **`options`**：每筆的 `description` 轉成多行。`button`（條列符號）有值時接在第一行前面，中間一個空白。`description` 沒有內容的列整列略過，`button` 也不輸出。
+- **`composition`**：各筆 `description` 的各行，之後是 `loadout` 的各行。
+- **`points`**：每筆一行 `<description>: <cost>`。只有一個有值時只寫那一個，沒有冒號：沒有 `cost` 的列只有 `description`（來源用它當小標題；11th 2,434 列，10th 沒有）。兩個都空白的列略過。
+- **`transport`**：`transport` 的各行。
+- **`leader`**：依序是 `leader_head` 的各行、`Can be attached to: <單位>; <單位>; …`、`leader_footer` 的各行。
+  - 單位清單是 `Datasheets_leader.csv` 裡 `leader_id` 為本單位的那些列的 `attached_id`，依檔案裡的順序換成單位名稱（`Datasheets.csv` 的 `name`），再依名稱去重複，只留第一個。
+  - 清單是空的時候沒有 `Can be attached to:` 這一行。三個部分都沒有內容就沒有這個段落。
+  - 名稱是空的單位不列。`leader_id` 與 `attached_id` 相同的列照樣列出。兩個快照都沒有這兩種情況。
+- **`attached_by`**：一行 `Units that can be attached to this unit: <單位>; <單位>; …`。單位清單是 `attached_id` 為本單位的那些列的 `leader_id`，換成名稱與去重複的做法與 `leader` 相同。這一行的標籤是 renderer 自己寫的，來源沒有這個方向的文字。
+- **`leader`、`attached_by` 的去重複**比的是轉成純文字後的單位名稱，不是 `id`。完全重複的列會併成一個，`id` 不同但名稱相同的單位也會併成一個。
+  - 不去重複的話文字會不同的 datasheet：11th 2 張，都來自同一列完全重複的資料；10th 51 張（`leader` 47 張、`attached_by` 4 張）。
+  - 其中因為同名不同 `id` 而併掉的只在 10th：`leader` 47 張、`attached_by` 1 張。
+  - 這一條不在 2026-11-13 裁決的 9 項裡，是照現行程式的行為記下來的。改成依 `id` 去重複要改程式、換 renderer 代號。
+- **`keywords`**：依標籤分組，一組一行，`<標籤>: <關鍵字>, <關鍵字>, …`。
+  - `keyword` 空白的列略過，也不會因此多出一組。對應得到 datasheet 的列裡，11th 有 266 列、10th 有 309 列是空白的。
+  - `is_faction_keyword` 是 `true` 的標籤是 `Faction keywords`，其餘是 `Keywords`；`model` 有值時標籤後面加上括號與 `model`，例如 `Keywords (<model>)`，兩種標籤都一樣。
+  - 組的順序與組內的順序都依檔案裡第一次出現的順序，重複的只留第一個。比的是轉成純文字後的關鍵字，分大小寫。
+  - 大小寫照來源，不模擬網站用樣式轉成的大寫。
+- **`legend`**：`legend` 的各行。
+
+排序：
+
+- 文件的順序依 `Datasheets.csv`。
+- `profiles`、`wargear`、`abilities`、`options`、`composition`、`points` 的列由小到大排：先比 `line`，相同再比 `line_in_wargear`（只有 `Datasheets_wargear.csv` 有這一欄），都相同時維持檔案裡的順序。
+- 值去掉頭尾空白後只含 ASCII 數字才算數字。其他情況（空白、負號、小數、沒有這個欄位）當成 0。`Datasheets_wargear.csv` 的 `line` 有空白的列（11th 1,599 列、10th 2,055 列），都當成 0。
+- `Datasheets_keywords.csv` 與 `Datasheets_leader.csv` 的列不排序，維持檔案裡的順序。
+
+#### 段落範圍（`sections`）
+
+紀錄的 `sections` 依輸出順序列出每個有內容的段落，每筆有 `name`、`start`、`end`。
+
+- `[start, end)` 是這份文件的字元偏移，單位與第 1 節相同（Unicode code point）。
+- 範圍從段落的第一個字元（有標題行時就是標題行）到最後一行的最後一個字元。不含段落之間的空行，也不含文件結尾的換行。
+- 所以第一段的 `start` 是 0，後一段的 `start` 等於前一段的 `end` 加 2，最後一段的 `end` 等於 `chars` 減 1。把各段的 `text[start:end]` 依序用 `"\n\n"` 相接再加 `"\n"`，就是全文。
+- 段落名稱只有上表的 12 個。段落內不再細分：一列數值、一條能力沒有各自的範圍。
+- 段落是給切塊與標註工具用的輔助資訊。要重排或丟掉段落（例如 `legend`），在切塊時依 `sections` 處理，不改文字層。第 3 節的位置格式不變。
+
+各段落在 T11 的輸出裡出現的張數：
+
+| `name` | 11th（共 1,513 張） | 10th（共 1,712 張） |
+|---|---|---|
+| `header` | 1,513 | 1,712 |
+| `profiles` | 1,512 | 1,711 |
+| `wargear` | 1,499 | 1,693 |
+| `abilities` | 1,512 | 1,711 |
+| `options` | 1,099 | 1,330 |
+| `composition` | 1,512 | 1,711 |
+| `points` | 1,511 | 1,708 |
+| `transport` | 136 | 179 |
+| `leader` | 372（其中標題是 `Support` 的 48 張） | 413 |
+| `attached_by` | 281 | 297 |
+| `keywords` | 1,513 | 1,712 |
+| `legend` | 1,121 | 1,220 |
+
+#### 紀錄欄位
+
+每張 datasheet 的紀錄依下表的順序有這些欄位。`schema` 到 `source_type` 這 10 個欄位，以及 `sources`、`extractor`、`text_sha256`、`chars`，是 PDF 與 datasheet 的紀錄共用的；第 1 節的表只列了其中評測集會用到的幾個。
+
+| 欄位 | 內容 |
+|---|---|
+| `schema` | 紀錄格式的版本，目前是整數 `1` |
+| `doc`、`logical_id`、`version` | 完整文件 ID，以及拆開的邏輯 ID 與版本。`version` 是文件 ID 的版本（快照目錄名），不是 `corpus.toml` 的 `version` |
+| `title` | 單位名稱，與 `header` 段落的第一行相同；名稱空白時是空字串 |
+| `kind`、`edition` | 取自 `corpus.toml`；`kind` 是 `datasheet` |
+| `effective_date` | 取自 `corpus.toml`，格式 `YYYY-MM-DD`，不是這個格式就報錯；設定檔是空字串時為 `null` |
+| `role`、`source_type` | 取自 `corpus.toml`；Wahapedia 的 `source_type` 是 `unofficial` |
+| `last_update` | `Last_update.csv` 的時間戳原文（去掉頭尾空白） |
+| `faction` | 陣營的 `id`（`Datasheets.csv` 的 `faction_id` 原樣）與 `name`（`Factions.csv` 的 `name` 轉成純文字，空白時是空字串）；找不到陣營時是 `null` |
+| `publication` | 這張 datasheet 出自哪一份出版品：以 `Datasheets.csv` 的 `source_id` 查 `Source.csv`，記下那一筆的 `id`、`name`、`type`、`edition`、`version`、`errata_date`，值只去掉頭尾空白，不轉純文字，空的值是空字串；找不到時是 `null`（11th 2 張、10th 6 張） |
+| `virtual` | `Datasheets.csv` 的 `virtual` 是不是 `true` |
+| `url` | `Datasheets.csv` 的 `link`，去掉頭尾空白；沒有值時是空字串 |
+| `sources` | 13 個來源檔，每筆有 `path` 與 `sha256`。`path` 相對於 `data_root`，是 `corpus.toml` 的 `path` 加上檔名，以 `/` 分隔；`sha256` 是檔案原始位元組的雜湊（含 BOM） |
+| `extractor` | `name` 是 `rules_lawyer.ingest.wahapedia`；`version` 是 renderer 的版本，目前是 `"1"`；`method` 是 `datasheet-text-v1` |
+| `text_sha256`、`chars` | 文字的 sha256 與字元數，定義與第 1 節相同 |
+| `sections` | 段落範圍，見上一小節 |
+
+- datasheet 沒有分頁，紀錄沒有 `pages`。
+- 生效日（2026-11-13 裁決）：每筆紀錄都有 `effective_date` 欄位，值無法確認或不適用時是 `null`，ingest 不自己編日期。目前 3,225 張 datasheet 都是 `null`。datasheet 要用 `last_update` 還是 `publication.errata_date` 當生效日，留給版本過濾的任務用實驗決定。
+- 紀錄存成 UTF-8 的 JSON：縮排 2 格，非 ASCII 字元不跳脫，結尾一個換行，欄位順序固定，不含產生時間與絕對路徑。同一輸入重跑，文字層與紀錄都逐位元組相同。
+  - 位元組等同 Python 的 `json.dumps(record, ensure_ascii=False, indent=2)` 再加一個 `\n`：巢狀的物件與陣列也逐項展開，每個值各佔一行，行尾沒有空白。
+  - 最外層的鍵依序是 `schema`、`doc`、`logical_id`、`version`、`title`、`kind`、`edition`、`effective_date`、`role`、`source_type`、`last_update`、`faction`、`publication`、`virtual`、`url`、`sources`、`extractor`、`text_sha256`、`chars`、`sections`，共 20 個。
+  - 巢狀物件的鍵依序是：`faction` 的 `id`、`name`；`publication` 的 `id`、`name`、`type`、`edition`、`version`、`errata_date`；`sources` 每筆的 `path`、`sha256`；`extractor` 的 `name`、`version`、`method`；`sections` 每筆的 `name`、`start`、`end`。
+
+#### 存放
+
+文字層放在 `<data_root>/text/`，w40k 是 `data/w40k/text/`，不進版控。PDF 與 datasheet 用同一套規則：完整文件 ID 的 `:` 換成 `/`，後面接 `.txt`（文字層）或 `.json`（紀錄）。
+
+| 完整文件 ID | 文字層（紀錄是同名的 `.json`） |
+|---|---|
+| `gw:core-rules:11th@2026-06-01` | `gw/core-rules/11th@2026-06-01.txt` |
+| `gw:rules-updates:11th@1.1` | `gw/rules-updates/11th@1.1.txt` |
+| `wahapedia:11th:<datasheet_id>@20261030T221916` | `wahapedia/11th/<datasheet_id>@20261030T221916.txt` |
+| `wahapedia:10th:<datasheet_id>@20260613T120241` | `wahapedia/10th/<datasheet_id>@20260613T120241.txt` |
+
+- `.txt` 依第 1 節存檔（UTF-8、無 BOM、不轉換換行），檔案的 sha256 就是紀錄的 `text_sha256`。
+- 版本可能含 `.`（例如 `1.1`）。副檔名是直接接在後面的，不能用 `Path.with_suffix` 推算。
+
+#### 範例
+
+以下是自己編的假資料（陣營、單位、數值都不存在），文字是 renderer 實際排出來的結果，也是測試 `tests/ingest/` 用的假資料：
+
+```text
+Glimmerfen Lancers
+Faction: Tidewatch Combine
+Role: Line Infantry
+
+Profiles
+Lance Prime: M 7" | T 4 | Sv 4+ | W 2 | Ld 6+ | OC 1 | Inv Sv 5 (against ranged attacks only) | Base 32mm (oval)
+Lancer: M 7" | T 3 | Sv 5+ | W 1 | Ld 7+ | OC 2 | Inv Sv -
+
+Wargear
+Fen lance – thrown: Range 18 | A 1 | BS 4 | S 5 | AP -1 | D 2
+Fen lance – braced [mist-piercing 2]: Range Melee | A 2 | WS 3 | S 6 | AP -2 | D D3
+
+Abilities
+Core: Mistwalk 6"
+Faction: Tide Oath
+Reed Wall: While in marsh, this unit has:
+- +1 T.
+- A 5+ ward | 6+ in the open.
+Damaged (1-3 wounds remaining): While damaged, subtract 1 from the Hit roll.
+
+Wargear options
+• The Lance Prime can swap its reed knife for:
+- 1 bog hook
+- 1 marsh lantern
+* Lanterns are purely decorative.
+
+Unit composition
+1 Lance Prime
+4-9 Lancers
+Every model is equipped with: fen lance; reed knife.
+
+Points
+UNIT COSTS
+5 models: 70
+10 models: 135
+
+Transport
+Carries 6 REEDFOLK models.
+
+Units that can be attached to this unit: Fenwarden Captain
+
+Faction keywords: Tidewatch Combine
+Keywords: Infantry, Reedfolk
+Keywords (LANCE PRIME): Officer
+
+Legend
+They ride the fog.
+```
+
+這份文件有 1,104 個字元。它的 `sections` 如下（為了節省篇幅，每個段落寫成一行；實際的紀錄縮排 2 格）：
+
+```json
+[
+  {"name": "header", "start": 0, "end": 65},
+  {"name": "profiles", "start": 67, "end": 247},
+  {"name": "wargear", "start": 249, "end": 402},
+  {"name": "abilities", "start": 404, "end": 607},
+  {"name": "options", "start": 609, "end": 736},
+  {"name": "composition", "start": 738, "end": 833},
+  {"name": "points", "start": 835, "end": 880},
+  {"name": "transport", "start": 882, "end": 918},
+  {"name": "attached_by", "start": 920, "end": 978},
+  {"name": "keywords", "start": 980, "end": 1076},
+  {"name": "legend", "start": 1078, "end": 1103}
+]
+```
+
+範例裡看得到的規則：
+
+- 這個單位不能加入別的單位，所以沒有 `leader` 段落；有別的單位可以加入它，所以有 `attached_by`。
+- `Lance Prime` 在來源檔裡排在 `Lancer` 後面，輸出時依 `line` 排到前面。
+- `Core: Mistwalk 6"` 與 `Faction: Tide Oath` 是連結的能力，只有名稱與參數；`Reed Wall` 是 datasheet 自己的能力，有說明。
+- `- A 5+ ward | 6+ in the open.` 這一行的 `|` 在來源裡寫成字元參照 `&#124;`，轉純文字時解碼成字面的 `|`。
+
+### 影響
+
+定案時的輸出（2026-11-13，WSL2，跑兩次結果相同）：
+
+| 版次 | 快照 | datasheet 數 | 陣營數 | 字元數合計 | 略過的子表列 |
+|---|---|---|---|---|---|
+| 11th | `20261030T221916` | 1,513 | 25（其中有 datasheet 的 24 個） | 2,797,359 | 57 |
+| 10th | `20260613T120241` | 1,712 | 26（其中有 datasheet 的 25 個） | 3,174,438 | 177 |
+
+- 連同三份 PDF 共 3,228 份文件，ingest 印出的總雜湊是 `450eab0d294e4e5f5ddbfef47cec47fbd7ad4150d8e31fb70a0975b34b3f56dd`。這個雜湊把每份文件的文字與紀錄一起算進去（算法是 `src/rules_lawyer/ingest/run.py` 的 `layers_digest`），所以紀錄的欄位有變動時，即使文字沒變，它也會變。算法：文件依完整文件 ID 的字串順序排列，每份文件一行，內容是完整文件 ID、tab、`text_sha256`、tab、紀錄檔位元組的 sha256、`\n`；全部相接後以 UTF-8 編碼取 sha256。
+- 3,225 張 datasheet 都核對過：段落順序符合「版面」的表，各段的 `text[start:end]` 依序以空行相接再加結尾的換行等於全文。
+- 不認得的 HTML 標籤：11th 沒有，10th 有 `ky` 17 個（標籤去掉、文字保留）。找不到陣營的 datasheet、查不到名稱的連結能力，兩個快照都是 0。
+
+接受的取捨：
+
+- 標籤在每一行重複，字元數比表格式的排法多。
+- 連結能力的說明不在 datasheet 的文字層裡。Core 能力要靠 Core Rules 的文字層（11th 有 1 個 Core 能力的名稱在 Core Rules 找不到，見「比較的方案」第 2 項的補充）；陣營規則（Faction 能力）、Stratagems、Enhancements、Detachment abilities 的全文不在語料裡。要不要另外產生「陣營規則」文件、要不要納入這幾類內容，之後由人評估是否另開任務。
+- datasheet 自己的能力看不出類別（`type`）。
+- 背景敘述進了文字層。不想讓它進索引，要在切塊時依 `sections` 丟掉。
+- 標題行、欄位標籤與 `attached_by` 那一行的標籤是 renderer 寫的英文，不是來源的原文。
+- Leader 的單位清單依名稱去重複，`id` 不同但同名的單位在清單裡只出現一次（10th 的 48 張 datasheet；11th 沒有）。
+- 連結的能力一律排在 datasheet 自己的能力前面，與來源的 `line` 順序不一定相同（11th 的 1 張 datasheet）。
+- 匯出格式沒有正式的跳脫規格，解析規則是依兩個快照實測定的。來源改格式時會報錯停下來，要改程式並修訂這一節。
+- 一份文件兩個檔，檔案數多。
+
+對後續任務：
+
+| 任務 | 依這一節要做的事 |
+|---|---|
+| T12、T13 | 依「存放」的路徑規則讀文字層與紀錄，讀回時核對 `doc`、`chars`、`text_sha256`（`rules_lawyer.ingest.read_text_layer` 會做）。datasheet 沒有分頁，位置沒有 `page` 可填（第 3 節：`page` 是 PDF 文件必填） |
+| 切塊 | 可以依 `sections` 決定邊界、重排或丟掉段落；chunk 的範圍仍指向文字層（第 11 節） |
+| 版本過濾 | 用實驗決定 datasheet 的生效日取哪個欄位 |
+
+重新檢視的時機：
+
+- 改動這一節的任何一條規則（來源檔、解析、轉純文字、段落順序與內容、標籤文字、相接方式）：換 renderer 代號。文字的 sha256 會變，依第 10 節是主版號升級，評測集裡 datasheet 的位置要轉換。目前評測集（0.1.0）沒有 datasheet 的位置。
+- Wahapedia 出新快照：下載成新的快照目錄，在 `corpus.toml` 新增一筆，產生版本不同的文件 ID。舊快照的文字層保留（第 2 節）。
+- 來源的匯出格式改變（出現引號、跳脫或不同的檔案結構）：解析會報錯，屆時修訂這一節。
+- 決定納入陣營規則、Stratagems、Enhancements 或 Detachment abilities：要另外定文件 ID 與版面，不屬於 `datasheet-text-v1`。
+
 ## 修訂紀錄
 
 ### 2026-11-12：舊版位置的替代位置、`as_of` 的依據
@@ -534,3 +959,55 @@ T10 寫入前 8 題時，發現兩個原本沒有定義清楚的地方。兩項�
 - **T12**：`old.evidence.alt` 與 `evidence.alt` 用同一套位置檢查。
 - **T14、T15**：版本干擾的算法依第 11 節。T14 的 golden 目前沒有列版本干擾的案例，要不要加由 T14 決定。
 - **接受的取捨**：語料沒有納入的 FAQ 與勘誤不影響計分。要不要把它們納入語料另外決定，記在 Asana 任務「語料納入 FAQ 與 app 限定條文的決策」。
+
+### 2026-11-13：`datasheet-text-v1` 的定義（T11 的選型裁決）
+
+T11（ingest）實作時，任務卡沒有指定 datasheet 的版面與幾項技術選型。T11 在 PR #25 列出 9 項決策的替代方案，2026-11-13 由人裁決。這次是補充，沒有推翻原本的決定，所以直接修訂本 ADR。
+
+#### 裁決
+
+- 9 項全部採用 T11 實作時的做法：表格一列一行且每個值帶標籤、連結的能力只列名稱與參數、datasheet 自己的能力不輸出 `type`、段落順序、背景敘述獨立成最後一段、Leader 關係兩個方向都列、不認引號且欄位數對不上就報錯、每份文件一個 `.txt` 加一個 `.json`、只納入 datasheet 與它的子表。
+- renderer 代號維持 `datasheet-text-v1`。程式與已經產生的文字層都沒有修改。
+- 紀錄的生效日：每筆都有 `effective_date` 欄位，值無法確認或不適用時是 `null`，ingest 不自己編日期。
+- 陣營規則文件，以及 Stratagems、Enhancements、Detachment abilities 要不要納入，之後由人評估是否另開任務，T11 不做。
+
+方案比較與數據寫在「datasheet 文字層（T11）」的「比較的方案」，這裡不重複。
+
+#### 修訂內容
+
+- 新增「datasheet 文字層（T11）」一節：9 項決策的方案比較、文件 ID、來源檔與解析、欄位值轉純文字的規則、版面、段落範圍（`sections`）、紀錄欄位、存放方式、範例。
+- 檔頭加上這次修訂的說明。
+- 既有的內容沒有更動：「文字層（T08）」、「評測集格式（T09）」的第 1 到 11 節（包括第 1 節「定案時的雜湊」表），以及 2026-11-12 的修訂。`schema` 維持 `1`。
+
+#### 影響
+
+- **評測集**：目前沒有 datasheet 的位置，不需要轉換，版本號不變。
+- **文字層**：定義是照現行程式寫的，輸出不變。修訂後重跑真實語料，三份 PDF 的字元數與 sha256 仍與第 1 節的表相同，總雜湊與裁決前相同（數值見「datasheet 文字層（T11）」的「影響」）。
+- **T12、T13**：讀取文字層與紀錄的方式見「datasheet 文字層（T11）」的「存放」與「紀錄欄位」。
+
+#### 驗證後的更正（2026-11-14）
+
+這次修訂合併前，驗證時逐句對照程式，並由一個沒有讀過程式的 agent 只依這一節的文字重寫 renderer，找出這一節與現行程式不一致的地方。以下都是把文字改成與程式一致；程式、測試與已經產生的文字層都沒有修改，renderer 代號維持 `datasheet-text-v1`。
+
+寫錯的 4 處：
+
+| 位置 | 原本的寫法 | 程式的行為（更正後的寫法） | 照原本的寫法會不同的 datasheet |
+|---|---|---|---|
+| 「版面」的 `leader`、`attached_by` | 沒寫去重複 | 單位清單依名稱去重複，只留第一個 | 11th 2 張、10th 51 張 |
+| 「版面」的 `profiles` | 空的值連同標籤省略 | 值空白而附註有值時，寫成「標籤、空白、括號附註」 | 11th 3 張、10th 0 張 |
+| 「來源檔與解析」的解析規則 | 每一筆之後必須接著換行 | 最後一筆之後可以是一個換行，也可以直接是檔尾 | 0 張：兩個快照的檔案都以換行結尾 |
+| 「比較的方案」第 2 項的補充 | Faction 的分母是 39、35，沒寫定義 | 分母改成文字層實際輸出的名稱數 42、38，並寫明定義 | 不影響輸出，只是數據 |
+
+補上原本沒寫、實作時要猜的規則：
+
+- 文件 ID：時間戳怎麼換成版本、ID 的字元檢查是逐段做的。
+- 解析：標頭列的定義、換行不屬於任何欄位、檔尾還有別的內容時報錯、只有標頭列的檔案、沒有 BOM 也接受；與 `corpus.toml`、manifest 核對哪些項目。
+- 檔案之間用哪些欄位連結、比對用原始字串、`id` 重複時取哪一筆、`true` 的判斷。
+- 轉純文字：用哪個剖析器、區塊標籤在起始與結束標籤都斷行、`<li>` 與表格儲存格的細節、註解與宣告、字面的換行。
+- 版面：「空」在轉純文字之後判斷；名稱與內容只有一邊有值時的寫法；各標籤取自哪個欄位；`name` 空白的武器列也出現在有具名武器的 datasheet；連結的能力排在自己的能力前面、各組的順序、被略過的列不算出現、「名稱與參數」的去重複；`description` 空白的武器選項、只有 `cost` 的點數列；`keyword` 空白的列略過；排序時怎樣算數字。
+- 紀錄欄位：`schema` 的型別、`version` 的來源、`faction`、`publication`、`url`、`sources` 的取法與空值的寫法；JSON 的排版與各層的鍵順序。
+- 總雜湊的算法。
+
+依名稱去重複會把 `id` 不同但同名的單位併成一個。這個行為不在 2026-11-13 裁決的 9 項裡，這次只是照現行程式記下來，數據見「版面」的說明。
+
+更正後重跑真實語料，三份 PDF 的字元數與 sha256 仍與第 1 節的表相同，總雜湊仍是「datasheet 文字層（T11）」的「影響」記的那一個。
