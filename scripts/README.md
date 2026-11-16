@@ -292,3 +292,133 @@ python3 -I scripts/check_protected_paths.py -z --files-from /tmp/changed-files -
 ### 會改動的外部物件
 
 無。只讀取本機的輸入檔與設定檔。
+
+## export_pipeline_log.py
+
+### 用途
+
+把 pipeline 的行為數據匯出成 repo 內的 JSONL，供 milestone check 與回顧時分析（定義見 `docs/plan.md` 2.3）。資料來源有兩個，各寫一個檔：
+
+| 輸出 | 一筆代表 | 來源 |
+|---|---|---|
+| `tasks.jsonl` | 專案內的一張任務 | Asana 評論（REST API，只讀） |
+| `runs.jsonl` | 一次 `claude -p` | 本機 log `~/.asana-pipeline/logs/` |
+
+- **不過濾任務類型**：專案內每張任務都輸出，並帶 tag 清單；分析時用 `tags` 排除非 agent 任務。
+- **FAIL 次數算整張任務**：所有 `RESULT: FAIL` 的「🔍 我是 Verification Agent」評論都算。pipeline 腳本自己的重做計數（log 的「第 N 次」）在交給人之後會歸零，所以不沿用。
+- **審閱紀錄**：解析「📋 審閱紀錄」評論的欄位（失敗分類、verifier 漏放、verifier 誤退、人工時間、筆記）。
+- **輸出前清除姓名與 email**，規則見「輸出說明」。
+
+評論署名與 `RESULT:` 行的判讀方式比照 asana-tools 的 `asana_pipeline.py`；該腳本改署名或 log 格式時，本腳本頂端的常數與正規表達式要一起改。
+
+### 前置條件
+
+- Python 3.9 以上（只用標準函式庫）。
+- Asana PAT，來源與設定方式同 `asana_setup.py` 一節；token 只存在記憶體中的 Authorization 標頭，不會被輸出、寫檔或放進指令列參數。
+- 本機有該專案的 pipeline log（`<角色>-<專案 GID>.log`）。只有常駐模式（`start`）會寫 log；找不到 log 時腳本會結束，不寫任何檔案。
+
+### 用法與參數
+
+```sh
+python3 -I scripts/export_pipeline_log.py [--project <GID>] [--log-dir <目錄>] [--out <目錄>] [--scrub <字串>]...
+```
+
+| 參數 | 說明 |
+|---|---|
+| `--project <GID>` | 專案 GID。預設為 rules-lawyer 專案 `1220196655459846`。只讀這個專案的任務與 log。 |
+| `--log-dir <目錄>` | pipeline 的 log 目錄，預設 `~/.asana-pipeline/logs`。 |
+| `--out <目錄>` | 輸出目錄，預設為 repo 的 `experiments/pipeline-log`（以腳本位置推算，不受目前目錄影響）。不存在時會建立。 |
+| `--scrub <字串>` | 另外要清除的字串，換成 `<redacted>`，可重複指定。用在腳本認不出來的名稱，例如 Asana 上沒有的本名或 GitHub 帳號。 |
+
+### 冪等行為
+
+可重跑。每次都重新讀取全部任務與 log，整個覆寫兩個輸出檔；輸入相同時輸出的位元組相同（任務依建立時間、run 依開始時間排序，不含匯出時間）。
+
+- 全部讀完、整理完才寫檔，而且先寫暫存檔再換上去；中途失敗（找不到 log、API 錯誤）不會動到既有的輸出。
+- log 輪替後只留 `<名稱>.log.1` 與 `<名稱>.log`，更早的紀錄不在 log 裡，重跑時 `runs.jsonl` 也不會有。要保留就在輪替前匯出並 commit。
+
+### 輸出說明
+
+stdout 印出任務筆數、run 筆數、讀了幾個 log 檔、清除了幾個名稱（不印名稱本身）。失敗時在 stderr 印出 `錯誤：<原因>`（不含 token）。
+
+結束碼：`0` 成功；`1` 找不到 PAT、找不到 log 或 API 錯誤；`2` 參數錯誤。
+
+`tasks.jsonl` 的欄位（時間是 Asana 給的 UTC）：
+
+| 欄位 | 說明 |
+|---|---|
+| `task_gid`、`name` | 任務 GID 與名稱。 |
+| `tags` | tag 名稱清單，依字母排序；沒有 tag 時是 `[]`。 |
+| `section` | 任務在這個專案的區段名稱。 |
+| `completed`、`created_at`、`completed_at` | Asana 的任務狀態與時間。 |
+| `fail_count` | 整張任務 `RESULT: FAIL` 的 🔍 評論數。 |
+| `verdicts` | 每則 🔍 評論的結果，依時間排列：`"PASS"`、`"FAIL"`；沒有 `RESULT:` 行的是 `null`（不算 FAIL）。第一個元素就是第一次驗證的結果。 |
+| `handoff_count` | ⚙️ 交給人的評論數。等待前置任務的 ⚙️ 評論不算。 |
+| `reviews` | 「📋 審閱紀錄」評論，一則一個物件，欄位見下表；沒有時是 `[]`。 |
+| `events` | pipeline 評論與審閱紀錄，依時間排列。每個事件有 `at` 與 `kind`，🔍 評論另有 `verdict`。其他評論不列入。 |
+
+`events[].kind` 的值：`handler`（首次交付）、`handler_rework`（修正）、`handler_needs_human`（需要人處理）、`verifier`、`pipeline_handoff`（腳本交給人）、`pipeline_waiting`（等待前置任務）、`review`（審閱紀錄）。
+
+`reviews[]` 的欄位：
+
+| 欄位 | 說明 |
+|---|---|
+| `at` | 評論時間。 |
+| `failure_category` | 「失敗分類」的原文。 |
+| `verifier_missed`、`verifier_false_reject` | 「verifier 漏放」「verifier 誤退」的原文。 |
+| `human_minutes` | 「人工時間」的分鐘數。只有內容是單純的數字（可帶「約」「分鐘」「min」）時才有值，否則是 `null`。 |
+| `human_minutes_raw` | 「人工時間」的原文。 |
+| `notes` | 「筆記」的全文。筆記是最後一個欄位，它之後的內容全部算筆記。 |
+
+沒填的欄位是 `null`。欄位名稱後的冒號全形、半形都接受。
+
+`runs.jsonl` 的欄位：
+
+| 欄位 | 說明 |
+|---|---|
+| `role` | `handler` 或 `verifier`。 |
+| `kind` | `handle`（開始處理）、`rework`（開始修正）、`verify`（開始驗證）。 |
+| `task_gid`、`task_name` | log 記下的任務。 |
+| `started_at`、`ended_at` | 「開始…」與「claude 結束」兩行的時間。**這是執行 pipeline 那台機器的本地時間，沒有時區**（log 沒有記），和 `tasks.jsonl` 的 UTC 不同。 |
+| `duration_s` | 兩者相差的秒數。 |
+| `exit_code`、`turns`、`cost_usd`、`session_id` | 「claude 結束」那一行的值。claude 非正常結束時 log 記的是 `None`（例如 `exit=143 turns=None cost=$None session=None`），輸出 `null`，該筆照樣保留。 |
+| `denied_tools` | 被拒絕的工具清單，沒有時是 `[]`；那一行沒有這個欄位時是 `null`。 |
+| `outcome` | 這次執行的去向，見下表。 |
+| `handoff_reason` | 交給人的原因：log「已交給 <開發者>：<原因>」的原因部分，不含姓名。不是交給人時是 `null`。 |
+| `tags` | 該任務的 tag 清單，同 `tasks.jsonl`。任務已不在專案裡時查不到，是 `null`。 |
+
+| `outcome` | log 的訊息 |
+|---|---|
+| `to_verify` | 處理完成，移到 Verification |
+| `passed` | 驗證通過 |
+| `rework` | 驗證不通過，退回重做 |
+| `needs_human` | 已交給人：Handler 有部分工作需要人處理 |
+| `over_limit` | 已交給人：驗證累計 N 次不通過，超過重做上限 |
+| `back_to_human` | 已交給人：人做的任務驗證不通過，退回給開發者 |
+| `failed` | 已交給人：其他原因（沒留評論、逾時、超過預算） |
+| `stopped` | pipeline 停止中 |
+| `api_error` | Asana API 錯誤 |
+| `null` | log 沒有結果：程序被中止，或匯出時還在執行（此時 `ended_at` 等欄位也是 `null`） |
+
+清除姓名與 email 的規則（所有輸出的字串都會經過，包括任務名稱與筆記）：
+
+- email 換成 `<email>`。網域最後一段要全是英文字母（`dana@example.com`），或是 `<帳號>@<IPv4 位址>`。`<名稱>@<版本>`（例如 `setup-uv@v10.3.3`、`lodash@4.17.21`）不算 email，維持原樣。
+- 家目錄路徑換成 `~`，路徑的其餘部分保留。只認 POSIX 路徑的三種寫法：`/home/<帳號>`、`/Users/<帳號>`（macOS）、`/mnt/<磁碟>/Users/<帳號>`（WSL 看到的 Windows 家目錄；這一種的 `Users` 不分大小寫）。
+  - 三種寫法用同一條前方邊界：路徑前面緊接 ASCII 英數字、底線、點或連字號時不清（網址路徑裡的 `/home/` 不是家目錄）。在字串開頭，或前面緊接其他字元（空白、中文、全形標點、冒號、等號、引號、括號）時照樣清除。
+  - 帳號只取 ASCII 英數字、底線、點、連字號，結尾的點不算。帳號後面緊接的中文與全形標點會保留。
+  - 限制：下列情況清不掉或清不完整，需要時用 `--scrub` 指定沒清掉的部分。
+    - Windows 原生路徑（`C:\Users\<帳號>`）不清，原樣保留。例外是寫成正斜線、`Users` 大小寫又相同的時候：`C:/Users/dana` 裡的 `/Users/dana` 符合第二種寫法，會變成 `C:~`。
+    - 帳號開頭是點或連字號時整段不清（`/home/.dana/x`）。
+    - 含空白或非 ASCII 字元的帳號清不完整：非 ASCII 開頭的整段不清，其餘只清到第一個不是帳號字元的地方。
+    - 其他位置的帳號不清，例如 `\\wsl$\<發行版>\home\<帳號>`、`/media/<帳號>`。
+- 已知的名稱換成代稱，不分大小寫：log 開頭的 bot 是 `<bot>`；log 開頭的開發者、交接與指派對象是 `<developer>`；Asana 上其他的評論者與指派對象是 `<user>`；`--scrub` 指定的是 `<redacted>`。
+- 英數字的名稱只比對完整的詞（名稱是 `Al` 時不動 `Algorithm`）。所以包含名稱的帳號（例如名稱加數字的 GitHub 帳號）不會被清除，需要時用 `--scrub` 指定。
+- 限制：只清得掉腳本知道的名稱。筆記裡提到的其他人名、暱稱不會被清除。
+
+注意：審閱紀錄的「筆記」全文會寫進 `tasks.jsonl`。輸出檔不會自動進版控，要不要 commit 由執行的人決定；commit 前先讀過筆記，有不該進版控的內容（語料原文、機密、執行環境的細節）就不要 commit。
+
+### 會改動的外部物件
+
+- 讀取（Asana，只發 GET）：專案的任務清單，以及每張任務的 stories。
+- 讀取（本機）：`--log-dir` 下該專案的 log、`~/.asana-pipeline/.env`（環境變數沒有 `ASANA_PAT` 時）。
+- 寫入：只寫 `--out` 下的 `tasks.jsonl` 與 `runs.jsonl`。不會修改 Asana 上的任何物件，也不會動 log。
