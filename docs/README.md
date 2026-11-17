@@ -6,6 +6,7 @@ rules-lawyer 的專案文件。用瀏覽器開啟 [index.html](index.html) 可�
 |---|---|
 | [plan.md](plan.md) | 開發計畫：10 個工作天的時程、milestone check、任務清單 |
 | [rag-overview.md](rag-overview.md) | RAG 流程總覽：離線、線上、評測三條線與任務對應，評測答案記字元範圍的理由 |
+| [rag-concepts.md](rag-concepts.md) | RAG 各環節說明：每一步的原理、原因、業界慣例與本專案的對應任務 |
 | [task-card-template.md](task-card-template.md) | Asana 任務卡模板：欄位寫法、驗收條件檢查清單、範例 |
 | [adr/](adr/README.md) | 架構決策紀錄 |
 
