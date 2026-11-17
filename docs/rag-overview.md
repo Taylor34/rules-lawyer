@@ -7,37 +7,9 @@
 
 ## 三條線
 
-```mermaid
-flowchart TB
-  subgraph offline["離線：建索引"]
-    corpus["原始語料<br/>PDF、CSV（T07）"]
-    text["固定文字層<br/>T08、T11"]
-    chunk["切塊<br/>T22–T25"]
-    index["索引<br/>BM25（T26）、向量（T27、T28）"]
-    corpus --> text --> chunk --> index
-  end
+![RAG 三條線：離線建索引、線上回答問題、評測](img/rag-overview.svg)
 
-  subgraph online["線上：回答問題"]
-    question["問題"]
-    retrieve["檢索<br/>取 top-k chunk，版本過濾（T36）"]
-    rerank["融合與重排序<br/>T34、T35"]
-    generate["生成<br/>附引用作答（T17、T29、T41）"]
-    question --> retrieve --> rerank --> generate
-  end
-
-  subgraph evaluation["評測：量測每一版"]
-    dataset["評測集<br/>T09、T10、T19、T31、T38"]
-    recall["recall@k<br/>範圍覆蓋（T14、T15）"]
-    accuracy["答對率<br/>盲測評分（T20、T43）"]
-    dataset --> recall
-    dataset --> accuracy
-  end
-
-  index --> retrieve
-  text -. "答案位置的座標系" .-> dataset
-  retrieve -. "取回的 chunk" .-> recall
-  generate -. "回答" .-> accuracy
-```
+實線是資料的流向，虛線是評測取用的資料。
 
 | 線 | 做什麼 | 何時執行 | 程式位置 |
 |---|---|---|---|

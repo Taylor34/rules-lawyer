@@ -1,0 +1,62 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 500" width="800" height="500" role="img" aria-labelledby="title desc">
+<title id="title">rules-lawyer 的 RAG 三條線</title>
+<desc id="desc">離線建索引、線上回答問題、評測三條線的流程，節點標示對應的開發計畫任務編號。</desc>
+<style>
+.bg{fill:#ffffff}
+.lane{fill:#f6f8fa;stroke:#d0d7de}
+.lt{fill:#59636e;font-size:13px;font-weight:600}
+text{font-family:-apple-system,"Segoe UI","Noto Sans TC","Microsoft JhengHei","PingFang TC",sans-serif}
+.t{font-size:15px;font-weight:600;text-anchor:middle}
+.s{font-size:12px;text-anchor:middle}
+.ln{fill:none;stroke:#59636e;stroke-width:1.4}
+.dash{stroke-dasharray:4 4}
+.ah{fill:#59636e}
+.lb{fill:#59636e;font-size:12px}
+.off rect{fill:#e1f5ee;stroke:#0f6e56}.off .t{fill:#085041}.off .s{fill:#0f6e56}
+.on rect{fill:#eeedfe;stroke:#534ab7}.on .t{fill:#3c3489}.on .s{fill:#534ab7}
+.ev rect{fill:#faeeda;stroke:#854f0b}.ev .t{fill:#633806}.ev .s{fill:#854f0b}
+@media (prefers-color-scheme: dark){
+.bg{fill:#0d1117}
+.lane{fill:#161b22;stroke:#30363d}
+.lt,.lb{fill:#9198a1}
+.ln{stroke:#9198a1}.ah{fill:#9198a1}
+.off rect{fill:#085041;stroke:#5dcaa5}.off .t{fill:#e1f5ee}.off .s{fill:#9fe1cb}
+.on rect{fill:#3c3489;stroke:#afa9ec}.on .t{fill:#eeedfe}.on .s{fill:#cecbf6}
+.ev rect{fill:#633806;stroke:#ef9f27}.ev .t{fill:#faeeda}.ev .s{fill:#fac775}
+}
+</style>
+<defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path class="ah" d="M0 1L10 5L0 9z"/></marker></defs>
+<rect class="bg" width="800" height="500"/>
+<rect class="lane" x="10" y="20" width="780" height="115" rx="10"/>
+<text class="lt" x="40" y="41">離線：建索引</text>
+<rect class="lane" x="10" y="185" width="780" height="115" rx="10"/>
+<text class="lt" x="40" y="206">線上：回答問題</text>
+<rect class="lane" x="10" y="350" width="780" height="130" rx="10"/>
+<text class="lt" x="40" y="371">評測：量測每一版</text>
+<g class="off"><rect x="40" y="52" width="160" height="60" rx="8"/><text class="t" x="120" y="77">原始語料</text><text class="s" x="120" y="97">PDF、CSV（T07）</text></g>
+<g class="off"><rect x="225" y="52" width="160" height="60" rx="8"/><text class="t" x="305" y="77">固定文字層</text><text class="s" x="305" y="97">T08、T11</text></g>
+<g class="off"><rect x="410" y="52" width="160" height="60" rx="8"/><text class="t" x="490" y="77">切塊</text><text class="s" x="490" y="97">T22–T25</text></g>
+<g class="off"><rect x="595" y="52" width="160" height="60" rx="8"/><text class="t" x="675" y="77">索引</text><text class="s" x="675" y="97">BM25 T26、向量 T27–T28</text></g>
+<g class="on"><rect x="40" y="217" width="160" height="60" rx="8"/><text class="t" x="120" y="242">問題</text><text class="s" x="120" y="262">玩家口語</text></g>
+<g class="on"><rect x="225" y="217" width="160" height="60" rx="8"/><text class="t" x="305" y="242">檢索</text><text class="s" x="305" y="262">top-k、版本過濾 T36</text></g>
+<g class="on"><rect x="410" y="217" width="160" height="60" rx="8"/><text class="t" x="490" y="242">融合與重排序</text><text class="s" x="490" y="262">T34、T35</text></g>
+<g class="on"><rect x="595" y="217" width="160" height="60" rx="8"/><text class="t" x="675" y="242">生成（附引用）</text><text class="s" x="675" y="262">T17、T29、T41</text></g>
+<g class="ev"><rect x="40" y="382" width="160" height="60" rx="8"/><text class="t" x="120" y="407">評測集</text><text class="s" x="120" y="427">T09–T10、T19、T31、T38</text></g>
+<g class="ev"><rect x="225" y="382" width="160" height="60" rx="8"/><text class="t" x="305" y="407">recall@k</text><text class="s" x="305" y="427">範圍覆蓋 T14、T15</text></g>
+<g class="ev"><rect x="595" y="382" width="160" height="60" rx="8"/><text class="t" x="675" y="407">答對率</text><text class="s" x="675" y="427">盲測評分 T20、T43</text></g>
+<path class="ln" d="M200 82H222" marker-end="url(#a)"/>
+<path class="ln" d="M385 82H407" marker-end="url(#a)"/>
+<path class="ln" d="M570 82H592" marker-end="url(#a)"/>
+<path class="ln" d="M200 247H222" marker-end="url(#a)"/>
+<path class="ln" d="M385 247H407" marker-end="url(#a)"/>
+<path class="ln" d="M570 247H592" marker-end="url(#a)"/>
+<path class="ln" d="M675 112V160H305V214" marker-end="url(#a)"/>
+<path class="ln dash" d="M305 277V379" marker-end="url(#a)"/>
+<path class="ln dash" d="M675 277V379" marker-end="url(#a)"/>
+<path class="ln" d="M200 412H222" marker-end="url(#a)"/>
+<path class="ln" d="M120 442V462H675V445" marker-end="url(#a)"/>
+<path class="ln dash" d="M265 112V165H25V325H185V379" marker-end="url(#a)"/>
+<text class="lb" x="40" y="158">答案位置的座標系</text>
+<text class="lb" x="313" y="330">取回的 chunk</text>
+<text class="lb" x="683" y="330">回答</text>
+</svg>
