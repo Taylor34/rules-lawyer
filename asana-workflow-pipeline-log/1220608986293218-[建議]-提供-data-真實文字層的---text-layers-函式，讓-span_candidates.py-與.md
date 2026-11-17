@@ -67,3 +67,64 @@ exit=1（traceback）
 ### 未完成與假設
 - 假設 PR #34 會照現狀合併；若 #34 改動，這個 branch 要 merge 新版 #34。
 - 驗收條件不是 AC 格式，依描述的【方案】B 與【要換的話】歸納：新增模組、用 tmp_path 寫假 .txt/.json 的測試、更新 scripts/README.md 的 span_candidates.py 一節與 eval/harness/README.md 的「文字層的介面」。四項都已完成。
+
+## 2. 🔍 Verifier — 2026-11-18 00:12
+
+- branch：feat/1220608986293218-text-layers-provider
+- 驗證的 commit：cbbff4985afef0e751b8d5b4144d8f44f5f30f1f
+- RESULT：PASS
+
+### 摘要
+通過 7/7 項，⚠️ 0 項，❌ 0 項。方案 B 的 scripts/text_layers.py、測試與兩份 README 都符合任務卡，真實語料上 validator 與 span_candidates.py 可用。
+
+### 情境判定
+Context B：首次提交 — 評論只有 Taylor 的方案裁定「決定方案B」與第一則 🤖 交付說明，沒有先前的 🔍 驗證報告或修改要求。驗收條件不是 AC 格式，依描述的【方案】B、【要換的話】與標題取項目。
+
+### 驗證報告
+1. ✅ 任務 log 連結
+   - 驗證方式：process — 讀 🤖 評論的【詳細紀錄】，檢查檔案與段落
+   - 證據：連結指向 commit cbbff49（= 驗證時 HEAD，已在 origin）；`git cat-file -e cbbff49:<log 檔>` 成功；檔內 `## 1. 🤖 Handler（首次處理） — 2026-11-18 00:09` 存在。
+2. ✅ 方案 B 模組（scripts/ 新模組，沿用 rules_lawyer.ingest.read_text_layer 轉成 eval.harness.TextLayer）
+   - 驗證方式：code — 讀 scripts/text_layers.py
+   - 證據：第 24–25 行 `from eval.harness.textlayer import PageSpan, TextLayer`、`from rules_lawyer.ingest import read_text_layer`；`load()` 呼叫 read_text_layer、只攔 FileNotFoundError 回 None，record 的 pages 轉成 PageSpan tuple、無 pages 為 None；`text_root()` 每次讀 RULES_LAWYER_TEXT_ROOT，預設 `<repo>/data/w40k/text`（任務卡「環境變數或預設 data/w40k/text」）。provider 介面 `provider(doc_id) -> TextLayer | None`，可用 `scripts.text_layers:provider` 載入（下方第 6 項實際載入成功）。
+3. ✅ 對應測試（tmp_path 寫假的 .txt/.json）
+   - 驗證方式：code — 讀 tests/test_text_layers.py、跑測試
+   - 證據：fixture `text_root(tmp_path, monkeypatch)` 用 write_text_layer 把 tests.eval_harness.fakes 的假文字寫進 tmp_path（不含語料原文）；10 個 test 涵蓋讀回、無分頁、缺 .txt/.json 回 None、竄改丟 TextLayerError、ID 不合法、預設根目錄、make_provider、validator CLI、span_candidates CLI。
+     `uv run pytest -q tests/test_text_layers.py` → 10 passed；`uv run pytest -q` → 586 passed, 1 skipped；`uv run ruff check .` → All checks passed!；`ruff format --check` 兩個新 .py → 2 files already formatted。
+4. ✅ scripts/README.md（span_candidates.py 一節＋新增 text_layers.py 一節）
+   - 驗證方式：doc — 表面＋邏輯驗證，逐項對照程式
+   - 證據（技術斷言 → 程式位置）：
+     - 「讀檔沿用 read_text_layer，雜湊與字元數比對在那裡」→ textlayer.py:149–163 比對 doc、chars、text_sha256 ✓
+     - 「沒有 pages 的文件是 None」→ text_layers.py load() ✓
+     - 「scripts/ 沒有 __init__.py，以 namespace package 載入」→ `ls scripts/__init__.py` 不存在 ✓
+     - 「RULES_LAWYER_TEXT_ROOT 相對路徑以目前目錄為準、每次呼叫才讀、預設 <repo>/data/w40k/text」→ text_root() 用 Path(value)、在 provider() 內呼叫 ✓
+     - 「.txt 或 .json 不存在回 None（validator 報 text-layer-missing、span_candidates 結束碼 2）」→ read_text_layer 先讀 .json 再讀 .txt，缺任一都是 FileNotFoundError；validator.py:426 報 text-layer-missing；span_candidates.py:293 UsageError → EXIT_USAGE=2；實測缺檔 exit=2 ✓
+     - 「字元數或 sha256 不符、紀錄文件 ID 對不上、ID 格式不合法丟 TextLayerError」→ textlayer.py:156、162、split_doc_id/make_doc_id ✓
+     - 程式範例 `make_provider(Path("data/w40k/text"))` + `validate_file(..., text_layers=provider)` → 實際執行回傳 Report、ok=True ✓
+     - span_candidates.py 前置條件改指向 scripts.text_layers:provider ✓（diff 第 443 行）
+5. ✅ eval/harness/README.md「文字層的介面」
+   - 驗證方式：doc — diff 只改第 83 行
+   - 證據：原「T11 合併後寫一個函式…」改成指向 `scripts.text_layers:provider`、預設 data/w40k/text、環境變數 RULES_LAWYER_TEXT_ROOT，與程式一致。
+6. ✅ 真實語料上 validator 與 span_candidates.py 可用
+   - 驗證方式：code — 本機 data/w40k/text 實跑
+   - 證據：
+     ```
+     $ uv run python -m eval.harness validate eval/dataset/w40k.toml --text-layers scripts.text_layers:provider
+     位置：已對照文字層檢查。
+     結果：通過（0 個錯誤、0 個警告）   validate exit=0
+     $ span_candidates.py --text-layers scripts.text_layers:provider --doc "gw:core-rules:11th@2026-06-01" --page 1 --no-preview --format json
+     sc exit=0
+     $ 同上 --doc "gw:core-rules:9th@2020-01-01"
+     無法執行：--text-layers 沒有這份文件的文字層：gw:core-rules:9th@2020-01-01   exit=2
+     $ RULES_LAWYER_TEXT_ROOT=/nonexistent ... validate | grep -c text-layer-missing
+     3
+     ```
+7. ✅ 依賴方向與受保護範圍
+   - 驗證方式：code — import 與 diff 範圍
+   - 證據：scripts/text_layers.py 只 import eval.harness.textlayer、rules_lawyer.ingest；`git diff --stat e006c0f..HEAD -- src eval/dataset` 為空（未動 src/ 與評測集）；src、eval/harness 沒有 import scripts。PR #35 base develop、OPEN。
+
+### 結論
+任務卡方案 B 的四項（模組、tmp_path 測試、scripts/README.md、eval/harness/README.md）都完成且與程式行為一致，真實語料上 validator 與 span_candidates.py 可用。PR #35 依賴 #34，合併時請先合 #34。
+
+### IceBox 建議
+無（文字層壞檔時 CLI 印 traceback 的問題，Handler 已開 https://app.asana.com/0/0/1220618012360837 ，不重開）
