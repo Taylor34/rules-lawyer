@@ -80,7 +80,7 @@ def provider(doc_id: str) -> TextLayer | None:
 ```
 
 - `pages` 要依頁序直接相接，從 0 開始，涵蓋整份文字。
-- T11 的文字層合併後，寫一個函式把它的紀錄轉成 `TextLayer`，再用 `--text-layers` 指過去即可。
+- `data/` 的真實文字層（T11 ingest 的輸出）用 `--text-layers scripts.text_layers:provider`，預設讀 `data/w40k/text`，可用環境變數 `RULES_LAWYER_TEXT_ROOT` 改目錄；說明見 `scripts/README.md` 的「text_layers.py」一節。
 - 標註工具要算 `check` 時用 `eval.harness.span_check(text, start, end)`，頭尾空白的判斷用 `eval.harness.textlayer.is_blank()`，與 validator 一致。
 
 ## 檢查項目
