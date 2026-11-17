@@ -440,7 +440,7 @@ stdout 印出任務筆數、run 筆數、讀了幾個 log 檔、清除了幾個�
 
 - 用專案的 uv 環境（Python 3.14）執行，因為要 import `eval.harness`；不需要額外的第三方套件。
 - 在 repo 根目錄執行。腳本會把 repo 根目錄加進 `sys.path`，`--text-layers` 指的模組要能從 repo 根目錄 import。
-- 一個提供文字層的函式，介面與 `python -m eval.harness validate --text-layers` 相同，見 `eval/harness/README.md` 的「文字層的介面」。測試用的假文字層是 `tests.eval_harness.fakes:provider`。`data/` 的真實文字層目前還沒有現成的函式。
+- 一個提供文字層的函式，介面與 `python -m eval.harness validate --text-layers` 相同，見 `eval/harness/README.md` 的「文字層的介面」。`data/` 的真實文字層用 `scripts.text_layers:provider`（見下方「text_layers.py」一節）；測試用的假文字層是 `tests.eval_harness.fakes:provider`。
 
 ### 用法與參數
 
@@ -519,3 +519,64 @@ uv run python scripts/span_candidates.py --text-layers tests.eval_harness.fakes:
 ### 會改動的外部物件
 
 無。只讀取 `--text-layers` 提供的文字層。
+
+## text_layers.py
+
+### 用途
+
+提供 `data/` 真實文字層的函式，給 `span_candidates.py` 與 `python -m eval.harness validate` 的 `--text-layers` 用（指定方式：`scripts.text_layers:provider`）。
+
+- 讀檔沿用 `rules_lawyer.ingest.read_text_layer`：存放方式、文件 ID 的檢查、文字層與紀錄的字元數與 sha256 比對都在那裡，這個模組只把結果轉成 `eval.harness.TextLayer`（紀錄的 `pages` 轉成 `PageSpan`；沒有 `pages` 的文件，例如 datasheet，是 `None`）。
+- 依賴方向是 `scripts` → `rules_lawyer`、`eval.harness`；`rules_lawyer` 不依賴評測框架。
+- 它不是指令列工具，沒有自己的參數；由 `--text-layers` 載入。
+
+### 前置條件
+
+- 用專案的 uv 環境（Python 3.14）執行，因為要 import `rules_lawyer` 與 `eval.harness`；不需要額外的第三方套件。
+- 在 repo 根目錄執行，`scripts.text_layers` 才 import 得到（`scripts/` 沒有 `__init__.py`，以 namespace package 載入）。
+- 文字層已經用 `python -m rules_lawyer.ingest --corpus corpora/w40k/corpus.toml` 抽到 `data/w40k/text/`。
+
+### 用法與參數
+
+```sh
+# 檢查評測集，含對照真實文字層的位置檢查
+uv run python -m eval.harness validate eval/dataset/w40k.toml \
+    --text-layers scripts.text_layers:provider
+
+# 標註輔助：在真實文字層上找候選範圍
+uv run python scripts/span_candidates.py --text-layers scripts.text_layers:provider \
+    --doc "gw:core-rules:11th@2026-06-01" --keyword "<關鍵字>"
+
+# 改讀別的文字層根目錄（例如另一個語料，或 ingest 的 --out 指到別處）
+RULES_LAWYER_TEXT_ROOT=data/<語料>/text uv run python -m eval.harness validate ... \
+    --text-layers scripts.text_layers:provider
+```
+
+| 環境變數 | 說明 |
+|---|---|
+| `RULES_LAWYER_TEXT_ROOT` | 文字層的根目錄，相對路徑以目前目錄為準。沒有設定時是 `<repo 根目錄>/data/w40k/text`。每次呼叫時才讀取。 |
+
+在程式裡指定目錄：
+
+```python
+from pathlib import Path
+
+from eval.harness import validate_file
+from scripts.text_layers import make_provider
+
+provider = make_provider(Path("data/w40k/text"))
+report = validate_file("eval/dataset/w40k.toml", text_layers=provider)
+```
+
+### 冪等行為
+
+只讀取文字層，不寫入任何檔案；同一份文字層，回傳的內容相同。
+
+### 輸出說明
+
+- 回傳 `eval.harness.TextLayer`；本機沒有這份文件的 `.txt` 或 `.json` 時回傳 `None`（validator 報 `text-layer-missing`，`span_candidates.py` 以結束碼 `2` 結束）。
+- 文字層與紀錄的字元數或 sha256 不符、紀錄的文件 ID 對不上、文件 ID 格式不合法時，丟出 `rules_lawyer.ingest.TextLayerError`，不當成「沒有」：這代表 `data/` 的檔案壞了或被改過，要重跑 ingest，而不是當作缺檔略過。
+
+### 會改動的外部物件
+
+無。只讀取文字層根目錄下的 `.txt` 與 `.json`。
