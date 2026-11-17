@@ -422,3 +422,100 @@ stdout 印出任務筆數、run 筆數、讀了幾個 log 檔、清除了幾個�
 - 讀取（Asana，只發 GET）：專案的任務清單，以及每張任務的 stories。
 - 讀取（本機）：`--log-dir` 下該專案的 log、`~/.asana-pipeline/.env`（環境變數沒有 `ASANA_PAT` 時）。
 - 寫入：只寫 `--out` 下的 `tasks.jsonl` 與 `runs.jsonl`。不會修改 Asana 上的任何物件，也不會動 log。
+
+## span_candidates.py
+
+### 用途
+
+標註輔助（T13）：在文字層上找出候選的字元範圍，印出評測集位置要填的 `doc`、`start`、`end`、`page`、`check`（ADR-0001 第 3 節），人挑一筆貼進評測集。
+
+- 兩種找法：
+  - 關鍵字：列出含有關鍵字的段落。
+  - 頁碼加段落：直接取某一頁的第幾段；只給頁碼時列出整頁的段落。
+- 候選一律是一個「段落」，頭尾不是空白字元、不跨頁；`check` 用 `eval.harness.span_check` 算，與 validator 一致，所以貼上後位置檢查會通過。
+- 段落是啟發式切出來的，不是規則書排版上的段落（切法見下方「段落的切法」）。評測集只標回答所需的最少文字，段落太長時依預覽縮小範圍，再自己重算 `check`（或改用更精確的關鍵字）。
+- **只讀，不寫任何檔案**，不會動 `eval/dataset/`。
+
+### 前置條件
+
+- 用專案的 uv 環境（Python 3.14）執行，因為要 import `eval.harness`；不需要額外的第三方套件。
+- 在 repo 根目錄執行。腳本會把 repo 根目錄加進 `sys.path`，`--text-layers` 指的模組要能從 repo 根目錄 import。
+- 一個提供文字層的函式，介面與 `python -m eval.harness validate --text-layers` 相同，見 `eval/harness/README.md` 的「文字層的介面」。測試用的假文字層是 `tests.eval_harness.fakes:provider`。`data/` 的真實文字層目前還沒有現成的函式。
+
+### 用法與參數
+
+```sh
+uv run python scripts/span_candidates.py --text-layers <模組:函式> --doc <文件 ID> \
+    (--keyword <關鍵字> [--page <頁>] | --page <頁> [--paragraph <段>] | --paragraph <段>) \
+    [--limit <筆數>] [--format {toml,json}] [--no-preview]
+```
+
+| 參數 | 說明 |
+|---|---|
+| `--text-layers <模組:函式>` | 必填。提供文字層的函式：輸入完整文件 ID，回傳 `TextLayer` 或 `None`。 |
+| `--doc <文件 ID>` | 必填。完整文件 ID，例如 `example:rulebook:2nd@2026-01-01`。 |
+| `--keyword <關鍵字>` | 列出含有關鍵字的段落。不分大小寫；字與字之間可以是任何空白，包括換行（PDF 文字層會在句中折行）。同一段命中多次只列一筆。 |
+| `--page <頁>` | 從 1 起算的 PDF 頁序。搭配 `--keyword` 時只找這一頁；單獨使用時列出這一頁所有段落。沒有分頁的文件不能用。 |
+| `--paragraph <段>` | 段落序號，頁內從 1 起算（沒有分頁的文件是全文的序號）。有分頁的文件要搭配 `--page`。不能和 `--keyword` 一起用。 |
+| `--limit <筆數>` | 最多印出幾筆，預設 20，`0` 表示不限。 |
+| `--format {toml,json}` | `toml`（預設）：可以直接貼進評測集的欄位；`json`：一筆一行。 |
+| `--no-preview` | 不在 stderr 印出段落的文字預覽。 |
+
+範例（假資料）：
+
+```sh
+# 找含有 "sprint move" 的段落
+uv run python scripts/span_candidates.py --text-layers tests.eval_harness.fakes:provider \
+    --doc "example:rulebook:2nd@2026-01-01" --keyword "sprint move"
+
+# 第 1 頁第 3 段
+uv run python scripts/span_candidates.py --text-layers tests.eval_harness.fakes:provider \
+    --doc "example:rulebook:2nd@2026-01-01" --page 1 --paragraph 3
+
+# 先列出第 1 頁所有段落，看預覽決定是第幾段
+uv run python scripts/span_candidates.py --text-layers tests.eval_harness.fakes:provider \
+    --doc "example:rulebook:2nd@2026-01-01" --page 1
+```
+
+### 段落的切法
+
+- 有分頁的文件逐頁切，段落不跨頁；沒有分頁的文件整份當成一頁。
+- 行以 `\n` 分隔。遇到下列情況結束目前的段落：
+  - 空白行（只有空白字元，以 `str.isspace()` 為準，與 validator 相同）。
+  - 一行去掉結尾的空白與右引號、右括號後，以 `.` `!` `?` `:`（或全形的 `。` `！` `？` `：`）結尾：這一行是段落的最後一行。PDF 文字層的一行是版面上的一行，句子會折行，所以不能一行當一段。
+  - 下一行以條列符號開頭（`\x1e`、`▪`、`■`、`•`、`●`、`◦`、`‣`、`–`、`—`、`-`、`*`）：條列的每一項各自是一段。
+- 段落的頭尾去掉空白字元（`\x1e` 也算空白，所以以它開頭的條列項，範圍從它後面的第一個字開始）。
+- 已知的限制：
+  - 沒有句末標點的標題會併進下一段（例如「1.2 Sprint move」與它的內文是同一段）。
+  - 段落序號是腳本自己算的，不一定和人在 PDF 上數的一樣。T10 記的「頁碼加段落」要先只給 `--page` 列出整頁，對照預覽找到對的序號。
+  - 在本機 11th Core Rules 的文字層上（2026-11-17 量測），共 1,157 段，長度中位數 93 字元，最長 565 字元，沒有超過 validator 1,000 字元警告的段落。
+
+### 冪等行為
+
+只讀取文字層，不寫入任何檔案，可重跑；同一份文字層與參數，輸出相同。
+
+### 輸出說明
+
+- stdout：每筆候選一段，只有欄位，不含語料原文，可以直接貼在 `[[questions.evidence]]`、`[[questions.evidence.alt]]` 這類表格底下：
+
+  ```toml
+  # 候選 1：第 1 頁第 2 段，關鍵字命中 2 次
+  doc = "example:rulebook:2nd@2026-01-01"
+  start = 91
+  end = 196
+  page = 1
+  check = "e25826416a27"
+  ```
+
+  - 沒有分頁的文件沒有 `page` 這一行；註解寫「第 N 段」。
+  - `--format json` 時一筆一行，欄位為 `doc`、`start`、`end`、`page`（沒有分頁時是 `null`）、`check`、`paragraph`（段落序號）、`hits`（關鍵字在這段命中的次數，頁碼模式是 0）。
+- stderr：
+  - 每筆候選的預覽 `[候選 N] <文字>（M 字元）`：空白字元（含換行、tab、`\x1e`）合併成一個空格，其他不可列印的字元換成 `·`；超過 90 字元時只顯示頭 60、尾 30 個字元。預覽是語料原文，不要貼進評測集或 repo；需要時用 `--no-preview` 關掉。
+  - 最後一行 `共 N 筆候選`；超過 `--limit` 時另註明只印出前幾筆。
+  - 沒有候選或參數錯誤時的原因。
+
+結束碼：`0` 至少一筆候選；`1` 沒有候選（找不到關鍵字、那一頁沒有這一段）；`2` 參數錯誤、載入不了 `--text-layers`、沒有這份文字層、沒有這一頁，或文字層的逐頁範圍有問題。
+
+### 會改動的外部物件
+
+無。只讀取 `--text-layers` 提供的文字層。
