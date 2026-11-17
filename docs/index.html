@@ -94,6 +94,8 @@ article a { color: var(--accent); }
 .doc th { background: var(--bg-side); }
 .doc blockquote { margin: 0; padding: 0 14px; color: var(--muted); border-left: 4px solid var(--border); }
 pre.raw { white-space: pre-wrap; }
+.doc .mermaid { margin: 16px 0; overflow-x: auto; text-align: center; }
+.doc .mermaid svg { max-width: 100%; height: auto; }
 
 /* 起始頁 */
 .home h1 { border: 0; padding: 0; margin: 0 0 4px; }
@@ -377,6 +379,66 @@ pre.raw { white-space: pre-wrap; }
     }
   }
 
+  // ---- Mermaid 圖表 ----
+  // 只有文件含 mermaid 區塊時才載入（檔案約 5.5MB）；載入或繪製失敗時保留原本的程式碼區塊。
+  const MERMAID_SRC = "https://cdn.jsdelivr.net/npm/mermaid@12.3.0/dist/mermaid.min.js";
+  let mermaidReady = null;
+  let mermaidSeq = 0;
+
+  function loadMermaid() {
+    if (!mermaidReady) {
+      mermaidReady = new Promise((ok, fail) => {
+        const s = document.createElement("script");
+        s.src = MERMAID_SRC;
+        s.onload = () => {
+          if (!window.mermaid) return fail(new Error("mermaid 未載入"));
+          mermaid.initialize({
+            startOnLoad: false,
+            securityLevel: "strict",
+            theme: matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "default",
+          });
+          ok(window.mermaid);
+        };
+        s.onerror = () => fail(new Error("mermaid 載入失敗"));
+        document.head.appendChild(s);
+      });
+      // 失敗後清掉，下次開啟含圖表的文件時再試一次
+      mermaidReady.catch(() => { mermaidReady = null; });
+    }
+    return mermaidReady;
+  }
+
+  async function renderMermaid() {
+    const blocks = Array.from($("#view").querySelectorAll(".doc pre > code.language-mermaid"));
+    if (!blocks.length) return;
+    let m;
+    try {
+      m = await loadMermaid();
+    } catch (e) {
+      return;
+    }
+    for (const code of blocks) {
+      const pre = code.parentElement;
+      // 等待期間使用者可能已切到別的文件
+      if (!pre.isConnected) continue;
+      const id = "mermaid-" + (++mermaidSeq);
+      try {
+        // 先檢查語法：直接 render 語法錯誤的圖，mermaid 會在 body 留下一張錯誤圖
+        if (!(await m.parse(code.textContent, { suppressErrors: true }))) continue;
+        const { svg } = await m.render(id, code.textContent);
+        if (!pre.isConnected) continue;
+        const box = document.createElement("div");
+        box.className = "mermaid";
+        box.innerHTML = svg;
+        pre.replaceWith(box);
+      } catch (e) {
+        console.warn("mermaid 繪製失敗，保留原始碼", e);
+        // render 中途失敗時，清掉 mermaid 暫時掛在 body 的節點
+        for (const el of document.querySelectorAll("#" + id + ", #d" + id)) el.remove();
+      }
+    }
+  }
+
   function renderDoc(doc) {
     let body;
     if (window.marked) {
@@ -391,6 +453,7 @@ pre.raw { white-space: pre-wrap; }
       (doc.status ? '<span class="badge">' + esc(doc.status) + "</span>" : "") +
       '</div><div class="doc">' + body + "</div>";
     fixLinks(doc);
+    renderMermaid();
     document.title = doc.title + " · rules-lawyer 文件";
   }
 
