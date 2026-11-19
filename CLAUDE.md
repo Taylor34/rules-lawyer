@@ -90,6 +90,8 @@ workspace「Personal」底下有三個專案。新增專案或改變用途時，
 - 派工：任務指派給 bot 帳號 Taylor_bot（GID `1220203986713392`），而且放在 To Do，pipeline 就會接手。rules-lawyer 和測試用專案都有 pipeline 用的區段；Pipeline 觀察刻意不用這組區段名，所以不會被 pipeline 接手。
 - 細部規則以各專案在 Asana 上的說明為準，這裡不重複寫，避免出現兩份而不同步。rules-lawyer 與 Pipeline 觀察的說明寫在描述欄位：rules-lawyer 有派工規則、「一次通過」的定義、審閱紀錄與 Milestone check 的格式；Pipeline 觀察有任務名稱與欄位格式。測試用專案的說明寫在專案簡介（project brief），描述欄位是空的。
 - 執行任務時發現、可以晚點再做的建議，開成任務放在同一個專案的 IceBox 區段。
+- 使用者說要「測試」某個工具或 Asana 工作流（例如 plugin 新版本、pipeline 行為、建任務的閘門）時，直接在測試用專案建任務來測，不必先問要用哪個專案，也不要在 rules-lawyer 專案裡建測試任務。
+  - 只有測工具或工作流才這樣做。測產品程式碼（pytest、評測集、檢索效果）跟 Asana 專案無關，照原本的方式做。
 
 ## 慣例
 
