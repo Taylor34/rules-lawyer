@@ -85,10 +85,10 @@ workspace「Personal」底下有三個專案。新增專案或改變用途時，
 |---|---|---|---|
 | rules-lawyer | `1220196655459846` | 產品開發任務：依 `docs/plan.md` 拆出的 T00–T45 與 milestone C1–C5。分支名稱與 `Asana-Task` trailer 裡的 GID 都是這個專案的任務。`scripts/` 的 Asana 腳本預設也操作這個專案。 | To Do／Doing／Verification／Done／IceBox |
 | Pipeline 觀察 | `1220470320192307` | 記錄 asana-task-pipeline 本身的問題（環境、pipeline 設定、plugin 行為），一個現象開一張任務。和產品任務分開記，才不會把「產品任務失敗」和「pipeline 有問題」混為一談。 | 觀察中／修正中／已解決 |
-| 測試用專案 | `1220196655459852` | 測試 asana-tools plugin 新版本的行為（例如 `[ac-test]`、`[閘門實測]`），裡面放的是與產品無關的練習任務。 | To Do／Doing／Verification／Done／IceBox |
+| 測試用專案 | `1220196655459852` | 專門用來測試工具或 Asana 工作流，例如 asana-tools plugin 新版本的行為（`[ac-test]`、`[閘門實測]` 等）。裡面放的是與產品無關的練習任務。 | To Do／Doing／Verification／Done／IceBox |
 
 - 派工：任務指派給 bot 帳號 Taylor_bot（GID `1220203986713392`），而且放在 To Do，pipeline 就會接手。rules-lawyer 和測試用專案都有 pipeline 用的區段；Pipeline 觀察刻意不用這組區段名，所以不會被 pipeline 接手。
-- 細部規則以各專案在 Asana 上的描述欄位為準，這裡不重複寫，避免出現兩份而不同步。rules-lawyer 的描述有派工規則、「一次通過」的定義、審閱紀錄與 Milestone check 的格式；Pipeline 觀察的描述有任務名稱與欄位格式。
+- 細部規則以各專案在 Asana 上的說明為準，這裡不重複寫，避免出現兩份而不同步。rules-lawyer 與 Pipeline 觀察的說明寫在描述欄位：rules-lawyer 有派工規則、「一次通過」的定義、審閱紀錄與 Milestone check 的格式；Pipeline 觀察有任務名稱與欄位格式。測試用專案的說明寫在專案簡介（project brief），描述欄位是空的。
 - 執行任務時發現、可以晚點再做的建議，開成任務放在同一個專案的 IceBox 區段。
 
 ## 慣例
