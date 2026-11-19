@@ -1,0 +1,301 @@
+{
+  "schema": 1,
+  "about": "範圍覆蓋與固定 token 預算 recall 的手算 golden。語意見 docs/adr/0001-eval-dataset-format.md 第 11 節；token 預算的截斷規則見 rules.token_budget。文件 ID 與範圍都是假資料，不對應任何語料。",
+  "rules": {
+    "span": "[start, end) 半開區間，座標是文字層的 Python str 索引",
+    "coverage": "位置的字元中，落在截斷後結果的範圍聯集內的比例；只算同一份文件的範圍；重疊的範圍不重複計算",
+    "found": "主要位置或任何一個替代位置的 coverage >= 門檻",
+    "thresholds": [1.0, 0.5],
+    "hit": "所有必要段落都 found",
+    "found_ratio": "found 的必要段落數 / 必要段落總數",
+    "cutoff_k": "只取 rank 1..k 的結果",
+    "token_budget": "依 rank 順序累加 tokens，累計 <= budget 的結果都納入；第一個會讓累計超過 budget 的結果與之後的結果全部不納入（不截斷、不跳過）"
+  },
+  "cases": [
+    {
+      "id": "full-1",
+      "kind": "full_coverage",
+      "note": "一個 chunk 完整包住位置",
+      "input": {
+        "cutoff": {"k": 3},
+        "results": [
+          {"rank": 1, "doc": "fake:B", "spans": [[0, 50]], "tokens": 20},
+          {"rank": 2, "doc": "fake:A", "spans": [[80, 220]], "tokens": 50},
+          {"rank": 3, "doc": "fake:A", "spans": [[300, 400]], "tokens": 40}
+        ],
+        "required": [
+          {"primary": {"doc": "fake:A", "start": 100, "end": 200}, "alt": []}
+        ]
+      },
+      "expected": {
+        "included_ranks": [1, 2, 3],
+        "passages": [
+          {"coverage": {"primary": 1.0, "alt": []}, "found": {"1.0": true, "0.5": true}}
+        ],
+        "hit": {"1.0": true, "0.5": true},
+        "found_ratio": {"1.0": 1.0, "0.5": 1.0}
+      }
+    },
+    {
+      "id": "partial-1",
+      "kind": "partial_coverage",
+      "note": "兩個 chunk 各蓋一部分；rank 3 在 k 之外",
+      "input": {
+        "cutoff": {"k": 2},
+        "results": [
+          {"rank": 1, "doc": "fake:A", "spans": [[150, 260]], "tokens": 40},
+          {"rank": 2, "doc": "fake:A", "spans": [[0, 120]], "tokens": 45},
+          {"rank": 3, "doc": "fake:A", "spans": [[100, 200]], "tokens": 35}
+        ],
+        "required": [
+          {"primary": {"doc": "fake:A", "start": 100, "end": 200}, "alt": []}
+        ]
+      },
+      "expected": {
+        "included_ranks": [1, 2],
+        "passages": [
+          {"coverage": {"primary": 0.7, "alt": []}, "found": {"1.0": false, "0.5": true}}
+        ],
+        "hit": {"1.0": false, "0.5": true},
+        "found_ratio": {"1.0": 0.0, "0.5": 1.0}
+      }
+    },
+    {
+      "id": "partial-2-overlap",
+      "kind": "partial_coverage",
+      "note": "兩個 chunk 互相重疊",
+      "input": {
+        "cutoff": {"k": 2},
+        "results": [
+          {"rank": 1, "doc": "fake:A", "spans": [[0, 60]], "tokens": 25},
+          {"rank": 2, "doc": "fake:A", "spans": [[30, 80]], "tokens": 20}
+        ],
+        "required": [
+          {"primary": {"doc": "fake:A", "start": 0, "end": 100}, "alt": []}
+        ]
+      },
+      "expected": {
+        "included_ranks": [1, 2],
+        "passages": [
+          {"coverage": {"primary": 0.8, "alt": []}, "found": {"1.0": false, "0.5": true}}
+        ],
+        "hit": {"1.0": false, "0.5": true},
+        "found_ratio": {"1.0": 0.0, "0.5": 1.0}
+      }
+    },
+    {
+      "id": "none-1",
+      "kind": "no_coverage",
+      "note": "另一份文件的同一段偏移；相鄰但不重疊的範圍",
+      "input": {
+        "cutoff": {"k": 2},
+        "results": [
+          {"rank": 1, "doc": "fake:B", "spans": [[100, 200]], "tokens": 40},
+          {"rank": 2, "doc": "fake:A", "spans": [[200, 300]], "tokens": 40}
+        ],
+        "required": [
+          {"primary": {"doc": "fake:A", "start": 100, "end": 200}, "alt": []}
+        ]
+      },
+      "expected": {
+        "included_ranks": [1, 2],
+        "passages": [
+          {"coverage": {"primary": 0.0, "alt": []}, "found": {"1.0": false, "0.5": false}}
+        ],
+        "hit": {"1.0": false, "0.5": false},
+        "found_ratio": {"1.0": 0.0, "0.5": 0.0}
+      }
+    },
+    {
+      "id": "multi-1",
+      "kind": "multi_passage",
+      "note": "兩個必要段落，一個全蓋、一個蓋一半",
+      "input": {
+        "cutoff": {"k": 2},
+        "results": [
+          {"rank": 1, "doc": "fake:A", "spans": [[0, 100]], "tokens": 40},
+          {"rank": 2, "doc": "fake:A", "spans": [[550, 700]], "tokens": 60}
+        ],
+        "required": [
+          {"primary": {"doc": "fake:A", "start": 0, "end": 100}, "alt": []},
+          {"primary": {"doc": "fake:A", "start": 500, "end": 600}, "alt": []}
+        ]
+      },
+      "expected": {
+        "included_ranks": [1, 2],
+        "passages": [
+          {"coverage": {"primary": 1.0, "alt": []}, "found": {"1.0": true, "0.5": true}},
+          {"coverage": {"primary": 0.5, "alt": []}, "found": {"1.0": false, "0.5": true}}
+        ],
+        "hit": {"1.0": false, "0.5": true},
+        "found_ratio": {"1.0": 0.5, "0.5": 1.0}
+      }
+    },
+    {
+      "id": "threshold-at",
+      "kind": "partial_threshold",
+      "note": "覆蓋率剛好等於 0.5",
+      "input": {
+        "cutoff": {"k": 1},
+        "results": [
+          {"rank": 1, "doc": "fake:A", "spans": [[50, 150]], "tokens": 40}
+        ],
+        "required": [
+          {"primary": {"doc": "fake:A", "start": 0, "end": 100}, "alt": []}
+        ]
+      },
+      "expected": {
+        "included_ranks": [1],
+        "passages": [
+          {"coverage": {"primary": 0.5, "alt": []}, "found": {"1.0": false, "0.5": true}}
+        ],
+        "hit": {"1.0": false, "0.5": true},
+        "found_ratio": {"1.0": 0.0, "0.5": 1.0}
+      }
+    },
+    {
+      "id": "threshold-below",
+      "kind": "partial_threshold",
+      "note": "覆蓋率比 0.5 少一個字元",
+      "input": {
+        "cutoff": {"k": 1},
+        "results": [
+          {"rank": 1, "doc": "fake:A", "spans": [[51, 150]], "tokens": 40}
+        ],
+        "required": [
+          {"primary": {"doc": "fake:A", "start": 0, "end": 100}, "alt": []}
+        ]
+      },
+      "expected": {
+        "included_ranks": [1],
+        "passages": [
+          {"coverage": {"primary": 0.49, "alt": []}, "found": {"1.0": false, "0.5": false}}
+        ],
+        "hit": {"1.0": false, "0.5": false},
+        "found_ratio": {"1.0": 0.0, "0.5": 0.0}
+      }
+    },
+    {
+      "id": "alt-1",
+      "kind": "alternative_position",
+      "note": "主要位置只蓋一部分，替代位置全蓋",
+      "input": {
+        "cutoff": {"k": 2},
+        "results": [
+          {"rank": 1, "doc": "fake:A", "spans": [[0, 40]], "tokens": 15},
+          {"rank": 2, "doc": "fake:B", "spans": [[190, 260]], "tokens": 30}
+        ],
+        "required": [
+          {
+            "primary": {"doc": "fake:A", "start": 0, "end": 100},
+            "alt": [{"doc": "fake:B", "start": 200, "end": 250}]
+          }
+        ]
+      },
+      "expected": {
+        "included_ranks": [1, 2],
+        "passages": [
+          {"coverage": {"primary": 0.4, "alt": [1.0]}, "found": {"1.0": true, "0.5": true}}
+        ],
+        "hit": {"1.0": true, "0.5": true},
+        "found_ratio": {"1.0": 1.0, "0.5": 1.0}
+      }
+    },
+    {
+      "id": "cross-doc-1",
+      "kind": "cross_document",
+      "note": "兩個必要段落在不同文件；有一個 chunk 帶兩段範圍",
+      "input": {
+        "cutoff": {"k": 2},
+        "results": [
+          {"rank": 1, "doc": "fake:B", "spans": [[0, 30], [70, 100]], "tokens": 25},
+          {"rank": 2, "doc": "fake:A", "spans": [[0, 100]], "tokens": 40}
+        ],
+        "required": [
+          {"primary": {"doc": "fake:A", "start": 0, "end": 100}, "alt": []},
+          {"primary": {"doc": "fake:B", "start": 0, "end": 100}, "alt": []}
+        ]
+      },
+      "expected": {
+        "included_ranks": [1, 2],
+        "passages": [
+          {"coverage": {"primary": 1.0, "alt": []}, "found": {"1.0": true, "0.5": true}},
+          {"coverage": {"primary": 0.6, "alt": []}, "found": {"1.0": false, "0.5": true}}
+        ],
+        "hit": {"1.0": false, "0.5": true},
+        "found_ratio": {"1.0": 0.5, "0.5": 1.0}
+      }
+    },
+    {
+      "id": "budget-stop",
+      "kind": "token_budget",
+      "note": "rank 3 放不下就停；rank 4 雖然放得下也不納入",
+      "input": {
+        "cutoff": {"token_budget": 100},
+        "results": [
+          {"rank": 1, "doc": "fake:A", "spans": [[0, 60]], "tokens": 40},
+          {"rank": 2, "doc": "fake:A", "spans": [[100, 150]], "tokens": 30},
+          {"rank": 3, "doc": "fake:A", "spans": [[150, 200]], "tokens": 40},
+          {"rank": 4, "doc": "fake:A", "spans": [[150, 200]], "tokens": 10}
+        ],
+        "required": [
+          {"primary": {"doc": "fake:A", "start": 100, "end": 200}, "alt": []}
+        ]
+      },
+      "expected": {
+        "included_ranks": [1, 2],
+        "passages": [
+          {"coverage": {"primary": 0.5, "alt": []}, "found": {"1.0": false, "0.5": true}}
+        ],
+        "hit": {"1.0": false, "0.5": true},
+        "found_ratio": {"1.0": 0.0, "0.5": 1.0}
+      }
+    },
+    {
+      "id": "budget-exact",
+      "kind": "token_budget",
+      "note": "累計剛好等於預算",
+      "input": {
+        "cutoff": {"token_budget": 70},
+        "results": [
+          {"rank": 1, "doc": "fake:A", "spans": [[100, 150]], "tokens": 40},
+          {"rank": 2, "doc": "fake:A", "spans": [[150, 200]], "tokens": 30}
+        ],
+        "required": [
+          {"primary": {"doc": "fake:A", "start": 100, "end": 200}, "alt": []}
+        ]
+      },
+      "expected": {
+        "included_ranks": [1, 2],
+        "passages": [
+          {"coverage": {"primary": 1.0, "alt": []}, "found": {"1.0": true, "0.5": true}}
+        ],
+        "hit": {"1.0": true, "0.5": true},
+        "found_ratio": {"1.0": 1.0, "0.5": 1.0}
+      }
+    },
+    {
+      "id": "budget-first-too-big",
+      "kind": "token_budget",
+      "note": "第一個結果就超過預算",
+      "input": {
+        "cutoff": {"token_budget": 30},
+        "results": [
+          {"rank": 1, "doc": "fake:A", "spans": [[100, 200]], "tokens": 50},
+          {"rank": 2, "doc": "fake:A", "spans": [[100, 200]], "tokens": 10}
+        ],
+        "required": [
+          {"primary": {"doc": "fake:A", "start": 100, "end": 200}, "alt": []}
+        ]
+      },
+      "expected": {
+        "included_ranks": [],
+        "passages": [
+          {"coverage": {"primary": 0.0, "alt": []}, "found": {"1.0": false, "0.5": false}}
+        ],
+        "hit": {"1.0": false, "0.5": false},
+        "found_ratio": {"1.0": 0.0, "0.5": 0.0}
+      }
+    }
+  ]
+}
