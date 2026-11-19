@@ -1,6 +1,6 @@
 # eval/harness
 
-評測框架。目前有評測集的格式定義、loader 與 validator（T12）；格式依 [ADR-0001](../../docs/adr/0001-eval-dataset-format.md)（schema 1）。
+評測框架。內容有評測集的格式定義、loader 與 validator（T12），以及範圍覆蓋的檢索評分（T15）；格式與計分規則依 [ADR-0001](../../docs/adr/0001-eval-dataset-format.md)（schema 1）。
 
 - 只用標準函式庫，不依賴 `rules_lawyer`。
 - 不在 `src/` 的套件內，import 路徑是 `eval.harness`，要從 repo 根目錄執行。
@@ -12,7 +12,10 @@
 | `validator.py` | 規則檢查與位置檢查 |
 | `loader.py` | `load_dataset()` |
 | `textlayer.py` | 文字層的介面（由呼叫端傳入）、`check` 的算法 |
-| `cli.py` | 指令列工具 |
+| `scoring.py` | 檢索結果的格式、截斷（前 k 名、固定 token 預算）、覆蓋率、找到、命中、版本干擾 |
+| `stats.py` | 配對比較：勝／負／平與 exact McNemar |
+| `evaluate.py` | 跑評測（逐題結果與彙總）、設定雜湊、健全性檢查 |
+| `cli.py` | 指令列工具：`validate`、`score`、`sanity`、`compare` |
 
 ## 讀取評測集
 
@@ -30,6 +33,102 @@ dataset.select(statuses=("draft", "ready"))        # 不需要位置的實驗可
 - `load_dataset()` 會先跑結構與規則檢查，有錯誤就丟出 `DatasetError`（`.report` 是完整結果）。它不檢查位置。
 - `select()` 預設只回傳 dev、只回傳 `ready`，一次只能讀一個 split，參數只能用關鍵字。
 - `dataset.all_questions` 含 test 與退役的題目，只給 validator 與標註工具用，實驗不要用它。
+
+## 檢索評分
+
+計分規則見 ADR-0001 第 11 節，名詞與例子見 [檢索評分文件](../../docs/eval-metrics.md)。`scoring.py` 的結果與 T14 的手算 golden（`tests/golden/span_coverage.json`）逐案相同，測試在 `tests/eval_harness/test_scoring.py`。
+
+### 檢索器的介面
+
+harness 不自己檢索，也不假設 chunk 怎麼切。呼叫端傳入一個函式：輸入查詢字串，回傳依排名排好的結果。
+
+```python
+def retrieve(query: str) -> list[dict]:
+    return [
+        # rank 從 1 起算、依序不跳號；spans 是 chunk 在文字層的一個或多個 [start, end)
+        # tokens 是 chunk 實際放進 prompt 的 token 數（固定 token 預算截斷用）
+        {"rank": 1, "doc": "gw:core-rules:11th@2026-06-01", "spans": [[1200, 1850]], "tokens": 160},
+        ...
+    ]
+```
+
+- 每筆也可以是 `eval.harness.Retrieved`。格式不對（缺欄位、rank 不連續、範圍不合法）時丟出 `ResultError`。
+- 指令列用 `--retriever 模組:函式` 指定，`--retriever-params '{"top_k": 50}'` 會以關鍵字參數傳給它。
+- 回傳的筆數由檢索器決定。固定 token 預算需要的筆數不固定，請回傳足夠多筆（至少能塞滿最大的預算）。
+
+### 跑評測：`score`
+
+```sh
+uv run python -m eval.harness score eval/dataset/w40k.toml \
+    --retriever 模組:函式 --out data/runs/<名稱>.json
+
+# 用假資料試跑
+uv run python -m eval.harness score tests/eval_harness/fixtures/example.toml \
+    --retriever tests.eval_harness.retrievers:lexical
+```
+
+| 參數 | 說明 |
+|---|---|
+| `--retriever 模組:函式` | 檢索器（必填） |
+| `--retriever-params JSON` | 傳給檢索器的關鍵字參數，列入設定雜湊 |
+| `--split dev\|test` | 預設 `dev`；`test` 必須明確指定，並會提醒把這次執行記進實驗紀錄 |
+| `--variant clear\|vague\|en` | 查詢版本，可重複；預設 `clear` 與 `vague`，分開計分、分開彙總 |
+| `--k K …` | 前 k 名截斷；預設 `1 3 5 10` |
+| `--token-budget TOKENS …` | 固定 token 預算截斷；預設 `512 1024 2048` |
+| `--out 檔案` | 輸出 JSON；沒給就寫到 stdout。結果放 `data/`，不進版控 |
+
+輸出的 JSON（彙總另外印到 stderr）：
+
+| 欄位 | 內容 |
+|---|---|
+| `format` | `rules-lawyer/retrieval-eval@1` |
+| `dataset` | 評測集的 `name`、`version`、`schema`、檔案 `sha256`、`split` |
+| `config`、`config_hash` | 設定（檢索器、參數、split、查詢版本、截斷方式、門檻）與它的 sha256（鍵排序、不縮排的 JSON 以 UTF-8 編碼後的雜湊） |
+| `summary` | 每個查詢版本、每種截斷方式、每個門檻（1.0、0.5）的 `hits`、`recall`、`mean_found_ratio`，以及版本干擾（`old`）；另列不計分的無答案題、沒有該版本查詢的題目、`text_gap` 的題目 |
+| `questions` | 逐題結果：檢索結果（rank、doc、spans、tokens），以及每種截斷方式的 `included_ranks`、各段落的覆蓋率與找到、`hit`、`found_ratio`、`old`（有舊版段落時）。形式與 golden 的 `expected` 相同 |
+
+- 只計 `ready` 的題目。無答案題不計分，列在 `summary.excluded_unanswerable`。
+- 輸出只有 ID、偏移、token 數與分數，不含題目、答案或語料原文。
+- 輸出不含時間戳記：同一份評測集、同一個設定、同一個檢索器，重跑的輸出逐字相同，可以直接 diff。
+
+### 健全性檢查：`sanity`
+
+每個必要段落以主要位置的原文（`text[start:end]`）為查詢，排名第 1 的結果讓這個段落「找到」就算命中，量 recall@1。預設門檻 1.0、合格線 0.95（plan.md T15）。
+
+```sh
+uv run python -m eval.harness sanity eval/dataset/w40k.toml \
+    --retriever 模組:函式 --text-layers scripts.text_layers:provider
+```
+
+- 結束碼：`0` 合格；`1` 不合格，或沒有可以檢查的段落（還沒有 `ready` 的題目）；`2` 參數錯誤、取不到文字層、位置的 `check` 與文字層不符、檢索結果格式不對。
+- 計分單位是必要段落，不是題目：多段答案的題目每段各查一次。
+- 查詢文字是語料原文，只在記憶體裡使用，輸出只有位置與分數。
+- 可用 `--threshold`、`--minimum` 調整門檻與合格線，兩者都列入設定雜湊。
+
+### 配對比較：`compare`
+
+以題為單位比較兩份 `score` 的輸出（A 對 B），列出勝、負、平的題目 ID，並報 exact McNemar 的雙尾 p 值。
+
+```sh
+uv run python -m eval.harness compare data/runs/a.json data/runs/b.json --k 5
+uv run python -m eval.harness compare data/runs/a.json data/runs/b.json \
+    --token-budget 1024 --variant vague --threshold 0.5
+```
+
+- `--k` 與 `--token-budget` 恰好給一個，而且兩份輸出都要有這個截斷方式。`--variant` 預設 `clear`，`--threshold` 預設 1.0。
+- 兩份輸出的評測集 sha256 或 split 不同時拒絕比較（ADR-0001 第 10 節：sha256 才是比對依據）。
+- 勝是 A 命中、B 未命中；平分成兩邊都命中與兩邊都未命中。
+- exact McNemar：只看結果不同的題，p = min(1, 2 × P(X ≤ min(勝, 負)))，X ~ Binomial(勝 + 負, 0.5)；沒有結果不同的題時 p = 1。用標準函式庫的整數運算實作，與 `scipy.stats.binomtest`、`statsmodels` 的 `mcnemar(exact=True)` 相同。
+
+### 在程式裡使用
+
+```python
+from eval.harness import EvalConfig, evaluate, load_dataset, paired_compare
+
+dataset = load_dataset("eval/dataset/w40k.toml")
+report = evaluate(dataset, retrieve, EvalConfig(retriever="bm25:v1"))
+report["summary"]["variants"]["clear"]["metrics"]["k=5"]["1.0"]["recall"]
+```
 
 ## 檢查評測集
 
@@ -143,3 +242,5 @@ def provider(doc_id: str) -> TextLayer | None:
 - **退役 test 題之後補題，dev 會超過配額。** 依 dev、dev、test 的樣式，新題是 dev，該類型的 dev 就比配額多 1 題，validator 會報 `quota-exceeded`。ADR-0001 沒有規定這種情況怎麼處理；裁決見 T12 的 Asana 評論（2026-11-13）：先維持報錯，實際遇到時再修訂 ADR-0001。
 - **`old` 只要存在就要有 `answer`。** `old.evidence` 只有 `version` 類必填。
 - **不檢查 `id` 是否連號、`[[documents]]` 是否有沒被引用的文件。** ADR-0001 沒有要求。
+- **評分的門檻比較用精確分數。** 覆蓋率以 `Fraction` 計算，再與門檻比較，避免浮點誤差（例如 49/100 對 0.5）；輸出的覆蓋率才轉成浮點數。
+- **跑 test 不會自動寫實驗紀錄。** ADR-0001 第 6 節要求把每次 test 執行記進實驗紀錄；目前只在 stderr 提醒，由人記錄。

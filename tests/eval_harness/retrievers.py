@@ -1,0 +1,85 @@
+"""測試用的假檢索器。搜尋的對象是 fakes.py 的假文字層，不是任何真實語料。
+
+chunk 的切法：有分頁的文件一頁一個 chunk，沒有分頁的文件整份一個 chunk。
+token 數用空白分隔的字數代替。
+
+- `lexical`：查詢整段出現在 chunk 裡的排最前面，其餘依共同字數排序，同分依文件與頁序。
+- `reversed_lexical`：`lexical` 的排名倒過來，用來讓健全性檢查不合格。
+- `only_card`：只回傳數據卡，用來製造與 `lexical` 勝負不同的題目。
+- `broken`：rank 從 2 開始，用來測試格式錯誤。
+
+指令列用法（在 repo 根目錄）：
+
+    uv run python -m eval.harness score tests/eval_harness/fixtures/example.toml \\
+        --retriever tests.eval_harness.retrievers:lexical
+"""
+
+import re
+from typing import Any
+
+from .fakes import LAYERS
+
+
+def _chunks() -> list[tuple[str, int, int, str]]:
+    chunks = []
+    for doc, layer in LAYERS.items():
+        if layer.pages is None:
+            chunks.append((doc, 0, len(layer.text), layer.text))
+            continue
+        for page in layer.pages:
+            chunks.append(
+                (doc, page.start, page.end, layer.text[page.start : page.end])
+            )
+    return chunks
+
+
+CHUNKS = _chunks()
+
+
+def _words(text: str) -> set[str]:
+    return set(re.findall(r"\w+", text.lower()))
+
+
+def _ranked(query: str, limit: int) -> list[tuple[str, int, int, str]]:
+    query_words = _words(query)
+
+    def key(item: tuple[int, tuple[str, int, int, str]]) -> tuple[int, int, int]:
+        order, (_, _, _, text) = item
+        contains = 1 if query in text else 0
+        return (-contains, -len(query_words & _words(text)), order)
+
+    ordered = sorted(enumerate(CHUNKS), key=key)
+    return [chunk for _, chunk in ordered][:limit]
+
+
+def _as_results(chunks: list[tuple[str, int, int, str]]) -> list[dict[str, Any]]:
+    return [
+        {
+            "rank": rank,
+            "doc": doc,
+            "spans": [[start, end]],
+            "tokens": len(text.split()),
+        }
+        for rank, (doc, start, end, text) in enumerate(chunks, start=1)
+    ]
+
+
+def lexical(query: str, limit: int = 10) -> list[dict[str, Any]]:
+    return _as_results(_ranked(query, limit))
+
+
+def reversed_lexical(query: str, limit: int = 10) -> list[dict[str, Any]]:
+    return _as_results(list(reversed(_ranked(query, limit))))
+
+
+def only_card(query: str) -> list[dict[str, Any]]:
+    return _as_results(
+        [chunk for chunk in CHUNKS if chunk[1] == 0 and "cards" in chunk[0]]
+    )
+
+
+def broken(query: str) -> list[dict[str, Any]]:
+    results = lexical(query)
+    for result in results:
+        result["rank"] += 1
+    return results
