@@ -1,7 +1,7 @@
 # 2026-11-19 本機推論環境與 VRAM 實測（T16）
 
 - Asana 任務：T16 本機 LLM 架設、VRAM 實測、cosine notebook（GID 1220413792388036）
-- 狀態：**部分完成**。bge-m3 與 reranker 已實測；本機 LLM 的安裝在 pipeline 執行時被權限擋下，LLM 的數字與「三者同時常駐」的結論尚未實測，見文末「尚未完成」。
+- 狀態：bge-m3、reranker、本機 LLM（Ollama + qwen3:8b）都已實測，含三者同時載入。結論見「三者同時載入（AC6）」。
 - cosine notebook 與 golden（`notebooks/`、`tests/golden/`）是受保護路徑，由人另開 PR，不在這份實驗內。
 
 ## 目的
@@ -20,7 +20,8 @@ CLAUDE.md 估計 bge-m3 與 reranker 各約 1.1GB（fp16）、本機 7–8B LLM 
 | Windows 桌面佔用 | 執行前 nvidia-smi 顯示整張卡已用 1619–1726 MiB（會浮動，不屬於本專案） |
 | Python／套件 | Python 3.14.10、torch 2.15.0+cu132、transformers 5.23.0、FlagEmbedding 1.4.2 |
 | 模型 | `BAAI/bge-m3`、`BAAI/bge-reranker-v2-m3`，皆 `use_fp16=True` |
-| 腳本 | [measure_vram.py](measure_vram.py)；結果 JSON 寫到 `data/`，不進版控 |
+| 本機 LLM | Ollama 0.40.16（systemd user service，綁 127.0.0.1:11434），`qwen3:8b` Q4_K_M |
+| 腳本 | [measure_vram.py](measure_vram.py)（bge-m3、reranker）、[measure_llm.py](measure_llm.py)（本機 LLM）；結果 JSON 寫到 `data/t16/`，不進版控 |
 
 套件不屬於專案依賴，用 `uv run --with` 臨時安裝：
 
@@ -71,53 +72,163 @@ uv run --python 3.14 --with FlagEmbedding==1.4.2 --with torch==2.15.0 \
 
 reranker 權重本身約 1,083 MiB（2,168 − 1,085），與 CLAUDE.md 的估計（約 1.1GB）一致。
 
-## bge-m3 與 reranker 同時載入（AC6 的一部分）
 
-| 時間點 | nvidia-smi 整卡已用 |
-|---|---|
-| 執行前 | 1,619 MiB |
-| 兩個模型常駐、reranker 跑完一個 batch 後（PyTorch 快取未釋放） | 4,556 MiB |
+## 結果：本機 LLM（AC2）
 
-這個程序在常駐狀態佔掉約 2,937 MiB（含 CUDA context、兩個模型權重、reranker 推論後的快取）。12,288 − 4,556 = **約 7,700 MiB 留給本機 LLM**。
+量測方式（[measure_llm.py](measure_llm.py)）：
 
-本機 LLM 還沒裝成，所以「三者能不能同時常駐」**尚未實測，不下結論**。以下只是估計，不能當成結論：qwen3:8b Q4_K_M 的模型檔 5.2GB，加上 KV cache 與推論緩衝，8k context 左右可能放得下；bge-m3 若用 8192×8 以上的 batch，就會吃掉這段餘裕。實際數字要等 LLM 裝好後重跑「同時載入」的量測。
+- 模型 `qwen3:8b` Q4_K_M，模型本身支援的 context 上限是 40,960（`/api/show` 的 `qwen3.context_length`）。Ollama 在這張卡上的預設 `num_ctx` 是 4,096（服務啟動日誌的 `default_num_ctx`），所以一律用 `options.num_ctx` 明確指定。
+- 每個 `num_ctx` 先卸載模型再載入；prompt 是自己撰寫的假英文句子，填到約 `num_ctx × 0.9 − 256` token，`raw=True` 不套 chat template，`num_predict=256`、temperature 0。
+- 速度取 API 回傳值：prompt 處理 = `prompt_eval_count / prompt_eval_duration`，生成 = `eval_count / eval_duration`。
+- 每個 `num_ctx` 跑兩次（第二次模型已載入、前綴不同，不會重用 prompt cache）。下表的速度是第二次，載入時間是第一次；兩次的生成速度差距在 1% 內，prompt 處理在 6% 內。
+- 「整卡增量」是 nvidia-smi 的整卡已用量，載入後減去載入前（載入前 1,870–1,892 MiB，是 Windows 桌面）。
 
-## 本機推論服務的選定（AC7，尚未啟動實測）
+| num_ctx | prompt token | prompt 處理（token/s） | 生成（token/s） | 載入（秒） | `ollama ps` 大小（MiB） | GPU 比例 | 整卡增量（MiB） |
+|---|---|---|---|---|---|---|---|
+| 4,096 | 3,428 | 2,131 | 56.2 | 2.09 | 5,328 | 100% | 5,467 |
+| 8,192 | 7,083 | 2,053 | 51.9 | 2.03 | 6,020 | 100% | 6,163 |
+| 16,384 | 14,479 | 1,810 | 44.8 | 2.03 | 7,188 | 100% | 7,354 |
+| 32,768 | 29,184 | 1,405 | 34.9 | 2.02 | 9,388 | 100% | 9,507 |
+
+觀察：
+
+- 單獨使用時，4k 到 32k 都能 100% 放在 GPU 上。每多 1k context 約多 140 MiB（KV cache），與 qwen3:8b 的結構（36 層、8 個 KV head、head 維度 128、fp16）算出的每 token 144 KiB 相符。
+- 生成速度隨著已填的 context 變長而下降：4k 時 56 token/s，32k 時 35 token/s。這是 prompt 幾乎填滿 context 的情況；短 prompt 會比表上快。
+- 40,960 沒有量。
+
+## 三者同時載入（AC6）
+
+量了兩種載入順序。bge-m3 與 reranker 用 [measure_vram.py](measure_vram.py) 的 `--max-lengths 2048 --batches 8 --hold <秒>`：跑完 bge-m3 一個 2048×8 的 batch（T27 建議上限 16,384 token）與 reranker 一個 1024×16 的 batch 後常駐，PyTorch 快取不釋放。
+
+單獨使用時的基準：bge-m3 2048×8 耗時 1.06 秒，reranker 1.23 秒；LLM 見上一節。
+
+### 順序 A：先讓 bge-m3、reranker 常駐，再載入 LLM
+
+執行前整卡 1,846 MiB；bge-m3 與 reranker 常駐後 4,702 MiB。
+
+| num_ctx | 載入 LLM 前 | 載入 LLM 後 | LLM 增量 | `ollama ps` GPU 比例 | prompt 處理（token/s） | 生成（token/s） |
+|---|---|---|---|---|---|---|
+| 4,096 | 4,697 | 10,192 | 5,495 | 100% | 2,042 | 56.2 |
+| 8,192 | 4,715 | 10,888 | 6,173 | 100% | 2,038 | 51.4 |
+| 16,384 | 4,713 | 11,844 | 7,131 | 100% | 1,807 | 44.8 |
+| 32,768 | 4,501 | 11,997 | 7,496 | 100% | 1,411 | 35.0 |
+
+### 順序 B：先載入 LLM，再讓 bge-m3、reranker 載入並推論，最後 LLM 再生成一次
+
+| num_ctx | 只有 LLM | 三者常駐 | bge-m3 2048×8（秒） | reranker 1024×16（秒） | 三者常駐時 LLM prompt 處理（token/s） | 三者常駐時 LLM 生成（token/s） | 生成後整卡 |
+|---|---|---|---|---|---|---|---|
+| 8,192 | 7,491 | 10,353 | 1.09 | 1.24 | 2,045 | 51.1 | 10,392 |
+| 16,384 | 8,705 | 11,569 | 1.14 | 1.15 | 1,822 | 44.3 | 11,568 |
+| 32,768 | 10,899 | 11,900 | 1.39 | 1.41 | 1,195 | 34.0 | 11,922 |
+
+（單位除了註明的以外都是 nvidia-smi 的整卡已用 MiB。最後一次生成前，腳本的校正步驟用 `num_ctx` 2048 呼叫過一次，所以這一次的 LLM 是在 bge-m3、reranker 已常駐時重新載入的。）
+
+### 結論：能同時常駐，條件是 `num_ctx` ≤ 16,384；建議預設 8,192
+
+- **8,192**：兩種順序都正常。三者常駐時整卡約 10.4–10.9GB（含 Windows 桌面約 1.3–1.9GB），還剩 1.4–1.9GB。三個元件的速度和單獨使用時相差在 3% 內（bge-m3 1.09 對 1.06 秒，reranker 1.24 對 1.23 秒，LLM 生成 51.1–51.4 對 51.9 token/s）。
+- **16,384**：速度同樣沒有變慢，但整卡到 11.6–11.8GB，只剩約 0.4–0.7GB。Windows 桌面的用量會浮動幾百 MiB，餘裕很小。順序 A 的 LLM 增量（7,131）比單獨使用（7,354）少約 220 MiB，可能已經有少量記憶體被移出，原因沒有查證。
+- **32,768**：**不能**同時常駐。整卡卡在約 11.9–12.0GB 的上限；順序 A 的 LLM 增量（7,496）比它單獨使用時（9,507）少約 2GB，代表有東西被移出顯示卡記憶體。順序 B 裡 bge-m3 慢了 31%（1.39 對 1.06 秒）、reranker 慢了 15%，LLM 的 prompt 處理慢了 15%（1,195 對 1,405 token/s）。沒有出現 OOM，`ollama ps` 也仍然顯示 100% GPU。推測是 Windows 驅動把超出的部分放到系統記憶體（sysmem fallback），這一點**沒有查證**。
+- 上述條件是在 bge-m3 一個 batch ≤ 16,384 token、reranker 1024×16 的前提下量的。bge-m3 用更大的 batch（例如 8192×8 的 reserved 3,288 MiB）會吃掉這段餘裕，要重量。
+- 建議 T17 的預設 `num_ctx` 用 8,192；需要更長 context 的實驗，先卸載 bge-m3、reranker，或接受變慢。
+
+### 量測上的限制
+
+- WSL 的 nvidia-smi 看不到個別程序，以上都是整卡數字。Windows 桌面的用量在 1.3–1.9GB 之間浮動，誤差約數百 MiB。
+- 有其他程序同時用 GPU 時，measure_vram.py 輸出的「程序增量」（以 `torch.cuda.mem_get_info` 計算）不可靠：順序 B 的三次分別是 6,082、5,860、2,061 MiB，和 nvidia-smi 對不上，所以這一節只用 nvidia-smi 的數字。單獨使用時的「程序增量」（AC1 的表）不受影響。
+
+## 本機推論服務的選定（AC7）
 
 | 項目 | 選定 |
 |---|---|
 | 推論服務 | Ollama v0.40.16（2026-11-09 發佈，GitHub release `ollama-linux-amd64.tar.zst`） |
-| 模型 | `qwen3:8b`（8.19B 參數） |
-| 量化 | Q4_K_M（Ollama 預設 tag，模型檔 5.2GB） |
+| 模型 | `qwen3:8b`（8.2B 參數，模型 ID `500a1f067a9f`） |
+| 量化 | Q4_K_M（Ollama 預設 tag，`ollama list` 顯示 5.2GB） |
+| context | 用 API 的 `options.num_ctx` 指定，預設建議 8,192（依上一節的實測） |
 
 選定理由：
 
 - Ollama 的 Linux 發佈檔自帶 CUDA 函式庫，解壓到使用者目錄就能用，不需要在 WSL 內裝 Linux NVIDIA 驅動（CLAUDE.md 禁止），也不需要 Docker 的 NVIDIA runtime（這台機器的 Docker 目前只有 `runc`）。
 - 提供 HTTP API，回應裡帶 `prompt_eval_count`、`eval_count` 與耗時，T17 的 adapter 與 T18 要記錄的 token、延遲可以直接取得。
-- `qwen3:8b` Q4_K_M 的 5.2GB 符合 CLAUDE.md 的 7–8B、約 5GB 預算。考慮過 `qwen3.5:9b`（Q4_K_M 6.6GB，含視覺 projector），比較大、餘裕較少；兩者的品質比較另開 IceBox 建議，等 v0 評測後再做。
+- `qwen3:8b` Q4_K_M 符合 CLAUDE.md 的 7–8B、約 5GB 預算，而且實測能和 bge-m3、reranker 同時常駐（8k context）。考慮過 `qwen3.5:9b`（Q4_K_M 6.6GB，含視覺 projector），比較大、餘裕較少；兩者的品質比較另開 IceBox 建議，等 v0 評測後再做。
 
-啟動指令（**尚未實際執行過**：pipeline 執行時安裝這一步被權限擋下，見「尚未完成」）：
+### 安裝（一次，不需要 sudo）
 
 ```bash
-# 安裝（一次）：解壓到使用者目錄，不需要 sudo
-mkdir -p ~/.local/opt/ollama
-tar --zstd -xf ollama-linux-amd64.tar.zst -C ~/.local/opt/ollama   # 沒有 zstd 時用 Python 3.14 的 tarfile（"r:zst"）
+# 1. 下載發佈檔到 ~/.local/opt/ollama-dl/，核對 sha256
+mkdir -p ~/.local/opt/ollama-dl ~/.local/opt/ollama
+curl -fL -o ~/.local/opt/ollama-dl/ollama-linux-amd64.tar.zst \
+    https://github.com/ollama/ollama/releases/download/v0.40.16/ollama-linux-amd64.tar.zst
+echo "87bfafb2acbc89b2e6a1be0a9043de6aa75fb450696f86bc426e65fc448f788d  $HOME/.local/opt/ollama-dl/ollama-linux-amd64.tar.zst" \
+    | sha256sum -c -
+
+# 2. 解壓到 ~/.local/opt/ollama/（裡面是 bin/ 與 lib/）
+tar --zstd -xf ~/.local/opt/ollama-dl/ollama-linux-amd64.tar.zst -C ~/.local/opt/ollama
+```
+
+這台 WSL 沒有裝 `zstd`，第 2 步會失敗（tar 找不到 zstd 程式）。替代做法是用 Python 3.14 標準函式庫的 tarfile（3.14 起內建 zstd），透過 uv 執行，不必裝任何東西：
+
+```bash
+uv run --no-project --python 3.14 python -I -c '
+import tarfile
+from pathlib import Path
+src = Path.home() / ".local/opt/ollama-dl/ollama-linux-amd64.tar.zst"
+dst = Path.home() / ".local/opt/ollama"
+with tarfile.open(src, "r:zst") as t:
+    t.extractall(dst, filter="data")
+'
+~/.local/opt/ollama/bin/ollama --version   # 確認可以執行
+```
+
+（另一個做法是 `sudo apt install zstd` 後照第 2 步。）發佈檔裡 28 個符號連結都是相對路徑，每個項目都通過 `filter="data"` 的檢查（用 `tarfile.data_filter` 逐項試過，沒有實際解壓）。
+
+### 啟動：systemd user service
+
+WSL 要先在 `/etc/wsl.conf` 開啟 systemd（`[boot]` 底下 `systemd=true`，這台已開）。建立 `~/.config/systemd/user/ollama.service`：
+
+```ini
+[Unit]
+Description=Ollama (rules-lawyer 本機 LLM)
+
+[Service]
+Environment=OLLAMA_HOST=127.0.0.1:11434
+ExecStart=%h/.local/opt/ollama/bin/ollama serve
+Restart=on-failure
+
+[Install]
+WantedBy=default.target
+```
+
+```bash
+systemctl --user daemon-reload
+systemctl --user enable --now ollama      # 開機（WSL 啟動）後自動執行
+systemctl --user status ollama            # 要看到 active (running)
+journalctl --user -u ollama -f            # 看日誌；啟動時有一行 "Listening on 127.0.0.1:11434"
+sudo loginctl enable-linger "$USER"       # 選用：沒有開著的終端機時也保持執行（這台已開，Linger=yes）
+```
+
+服務只綁 127.0.0.1。模型存在 `~/.ollama/models/`（Ollama 的預設位置）。
+
+### 下載模型與確認跑在 GPU 上
+
+```bash
 export PATH="$HOME/.local/opt/ollama/bin:$PATH"
-
-# 啟動服務（只綁本機）
-OLLAMA_HOST=127.0.0.1:11434 ollama serve
-
-# 另一個終端：下載模型並確認跑在 GPU 上
 ollama pull qwen3:8b
 ollama run qwen3:8b "hello" && ollama ps   # PROCESSOR 欄位要是 100% GPU
 ```
 
-context 長度用 API 的 `options.num_ctx` 指定（例如 `{"num_ctx": 8192}`），不依賴預設值。
+### 重跑量測
 
-## 尚未完成
+```bash
+# AC2：本機 LLM 單獨使用（約 3 分鐘）
+uv run python experiments/2026-11-19-local-inference/measure_llm.py --out data/t16/llm_alone.json
 
-| 項目 | 卡在哪裡 | 要做什麼 |
-|---|---|---|
-| 本機 LLM 安裝 | 解壓 Ollama 的步驟被 Claude Code 的權限分類擋下 | 由人照上方指令安裝並啟動 |
-| AC2：LLM 的 context 長度與生成速度 | 同上 | 以 `num_ctx` 4096／8192／16384 各跑一次，記錄 `prompt_eval_count / prompt_eval_duration` 與 `eval_count / eval_duration`，以及 `ollama ps` 是否 100% GPU |
-| AC6：三者同時載入的 VRAM 與能否常駐 | 同上 | 用 `measure_vram.py --hold 600` 讓 bge-m3 與 reranker 常駐，同時以上述 `num_ctx` 載入 qwen3:8b 生成一次，讀 nvidia-smi 整卡用量與 `ollama ps` |
+# AC6 順序 A：bge-m3、reranker 常駐後，再量 LLM
+uv run --python 3.14 --with FlagEmbedding==1.4.2 --with torch==2.15.0 \
+    python experiments/2026-11-19-local-inference/measure_vram.py \
+    --out data/t16/vram_hold.json --max-lengths 2048 --batches 8 --hold 1200 &
+# 等輸出出現 "holding" 後：
+uv run python experiments/2026-11-19-local-inference/measure_llm.py \
+    --out data/t16/llm_with_torch.json --repeat 1 --keep-alive 2m
+```
+
+順序 B 是先跑 `measure_llm.py --ctx <N> --repeat 1 --keep-alive 15m`，再跑上面的 `measure_vram.py`，等到 "holding" 後再跑一次 `measure_llm.py --ctx <N> --repeat 1 --no-unload`。
