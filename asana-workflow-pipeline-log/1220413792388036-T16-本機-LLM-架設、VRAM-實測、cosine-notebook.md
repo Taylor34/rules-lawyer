@@ -74,3 +74,79 @@ nvidia-smi 執行前 1619 MiB；兩個模型常駐（--hold 中）4556 MiB
 - AC7：已寫，但啟動指令沒有實際執行過。人裝好之後，下一輪補實測。
 - README 裡「8k context 可能放得下」只是估計，已經註明不能當成結論。
 - 觀察：plan.md 把 hands-on 任務標成「交給 pipeline：否」，這張卡卻派給了 bot。這屬於派工流程的問題，不是產品問題，在評論備註提一句，不開 IceBox。
+
+## 2. 🤖 Handler（需要人處理） — 2026-11-19 16:24
+
+- branch：feat/1220413792388036-local-inference
+- 結果：需要人處理（AC1、AC2、AC6、AC7 完成；AC3–AC5 仍是受保護路徑，由人做）
+
+### 摘要
+Taylor 裝好 Ollama（systemd user service）後，補量了本機 LLM 的 context 與速度（AC2），以及三者同時載入的 VRAM（AC6）：num_ctx ≤ 16,384 能同時常駐，建議預設 8,192；32,768 不能（整卡頂到上限、三者都變慢）。README 照 Taylor 的評論補上安裝路徑、zstd 的替代指令，啟動方式改成 systemd 服務（AC7）。AC3–AC5 沒有變化，仍待人做。
+
+### 需要人處理
+- AC3–AC5：同第 1 段「需要人處理」第 2 項（`notebooks/cosine.ipynb`、`tests/golden/cosine_topk.json` 是受保護路徑，由人另開 PR）。PR #38 因此維持 draft。
+
+### 決策紀錄
+- 第 1 段沒有不可逆的待決題目；Taylor 在評論裡回覆了 README 的兩處修改，照做。
+- LLM 量測用 `raw=True`、prompt 填到 `num_ctx × 0.9 − 256`、`num_predict=256`、temperature 0 — 理由：最壞情況（context 幾乎填滿），每輪生成 token 數固定、可比 — 替代：套 chat template 的真實問答 prompt（要等 T17、T18）— 改 `--fill`、`--num-predict` 重跑即可。
+- num_ctx 量 4k／8k／16k／32k，不量 40,960 — 理由：卡上要求「context 長度的實測數字」，32k 已經是單獨使用時 11.4GB 的上限附近 — 要補量的話 `--ctx 40960`。
+- AC6 量兩種載入順序（先 torch 後 LLM、先 LLM 後 torch）— 理由：Ollama 依載入當下的空閒 VRAM 決定 offload，順序不同結果可能不同；先 LLM 後 torch 才看得到 bge-m3、reranker 是否變慢 — 替代：只量一種順序。
+- bge-m3 常駐時的 batch 用 2048×8（16,384 token）— 理由：第 1 段給 T27 的建議上限 — 換別的上限要重量 AC6。
+- 「能同時常駐」的判準：三者都在 GPU（`ollama ps` 100%）、整卡沒有頂到上限、三個元件的速度和單獨使用時相差在 3% 內 — 理由：32k 時 `ollama ps` 仍是 100% 卻明顯變慢，只看 ps 不夠。
+- 建議 T17 預設 `num_ctx` 8,192 — 理由：16k 只剩約 0.5GB，Windows 桌面浮動幾百 MiB — 替代：16,384 或 KV cache 量化 — IceBox：https://app.asana.com/0/0/1220712398993301
+- `measure_llm.py` 只用標準函式庫，README 的執行指令用 `uv run python`（專案 3.14 環境）— 理由：專案 ruff 的 target 是 py314，format 會改成 3.14 才有的 `except A, B:` 語法，系統 python3（3.12）跑不了；不改 pyproject.toml 的 per-file-target-version — 替代：把這支加進 py39 的 per-file 設定，改用系統 python3。
+- zstd 的替代做法用 `uv run --no-project --python 3.14 python -I -c` 加 tarfile 的 `"r:zst"` 與 `filter="data"` — 理由：這台沒有 zstd、不需要 sudo；uv 已經裝了 3.14 — 替代：`sudo apt install zstd`（README 也列了）。
+- systemd unit 的內容照抄 Taylor 建好的 `~/.config/systemd/user/ollama.service`，不改 — 理由：評論說「改成寫這個 systemd 服務」。
+
+### IceBox 建議
+- [建議] 評估 Ollama 的 KV cache 量化，讓 16k–32k context 也能與 bge-m3、reranker 同時常駐（來自 T16） — 推薦：先維持 8k，需要長 context 時再評估 q8_0 — https://app.asana.com/0/0/1220712398993301
+
+### 交付內容
+- `experiments/2026-11-19-local-inference/measure_llm.py` — LLM 量測腳本（commit e0ece29）
+- `experiments/2026-11-19-local-inference/README.md` — 新增「結果：本機 LLM（AC2）」「三者同時載入（AC6）」，改寫「本機推論服務的選定（AC7）」：安裝（含路徑與 sha256）、zstd 替代指令、systemd user service、重跑量測的指令；刪掉「尚未完成」表（commit e0ece29）
+- 本機（不進版控）：`data/t16/llm_alone.json`、`llm_with_torch.json`、`b_*.json`、`procB.log`、`hold.log`
+
+### 驗證方式
+- 共用：branch `feat/1220413792388036-local-inference`，交付物 commit e0ece29。前提：Ollama 服務在 127.0.0.1:11434（`systemctl --user status ollama`），`ollama list` 有 `qwen3:8b`；nvidia-smi 在 `/usr/lib/wsl/lib/`（不在 PATH 上，腳本會自己找）。
+- AC1：第 1 段已完成，本輪沒動那張表（只改了 README 第 4 行的狀態與環境表）。
+- AC2：README「結果：本機 LLM（AC2）」表，num_ctx 4,096／8,192／16,384／32,768 各一列，有 prompt 處理與生成的 token/s。重跑：`uv run python experiments/2026-11-19-local-inference/measure_llm.py --out data/t16/llm_alone.json`（約 3 分鐘），生成速度應落在表上數字 ±5% 內。
+- AC3、AC4：未完成，`notebooks/` 不存在（受保護路徑，由人做）。
+- AC5：`ls tests/golden/cosine_topk.json` 本輪結束碼 2（由人做）。
+- AC6：README「三者同時載入（AC6）」，順序 A、B 兩張表與「結論：能同時常駐，條件是 num_ctx ≤ 16,384；建議預設 8,192」。重跑步驟在 README 的「重跑量測」（約 15 分鐘）。
+- AC7：README「本機推論服務的選定（AC7）」：Ollama v0.40.16、`qwen3:8b`、Q4_K_M；啟動指令是 systemd user service（unit 內容與 `systemctl --user enable --now ollama`）。服務實際在跑：`systemctl --user is-active ollama` → active，`curl -s http://127.0.0.1:11434/api/version` → `{"version":"0.40.16"}`。
+
+### 過程與證據
+開工前：`systemctl --user status ollama` → active (running)，`Listening on 127.0.0.1:11434 (version 0.40.16)`，`library=CUDA ... RTX 3060 ... total="12.0 GiB"`，`default_num_ctx=4096`。`ollama list` → `qwen3:8b 500a1f067a9f 5.2 GB`。AC5 的 `ls` → 結束碼 2。
+
+AC2（單獨，第 2 次）：
+```
+4096  prompt 3428 tok  2131 tok/s  gen 56.2  ps 5328 MiB 100%  smi 1892→7359
+8192  prompt 7083 tok  2053 tok/s  gen 51.9  ps 6020 MiB 100%  smi 1882→8045
+16384 prompt 14479 tok 1810 tok/s  gen 44.8  ps 7188 MiB 100%  smi 1870→9224
+32768 prompt 29184 tok 1405 tok/s  gen 34.9  ps 9388 MiB 100%  smi 1881→11388
+```
+第一次跑用了 `--keep-alive 0`，模型一跑完就卸載，ps 與 smi 量不到，那一次的數字不採用（速度與第二次一致）。
+
+AC6 順序 A（bge-m3+reranker 常駐後整卡 4,702）：
+```
+4096  4697→10192  100%  gen 56.2
+8192  4715→10888  100%  gen 51.4
+16384 4713→11844  100%  gen 44.8
+32768 4501→11997  100%  gen 35.0
+```
+AC6 順序 B（LLM 先載入）：
+```
+8192  llm 7491  three 10353  bge 1.092s rerank 1.238s  gen 51.1 prompt 2045
+16384 llm 8705  three 11569  bge 1.138s rerank 1.147s  gen 44.3 prompt 1822
+32768 llm 10899 three 11900  bge 1.388s rerank 1.413s  gen 34.0 prompt 1195
+```
+單獨基準：bge-m3 2048×8 1.06 秒、reranker 1.23 秒（第 1 段）。
+
+zstd 替代指令：`python3.14 -I` 以 `tarfile.open(..., "r:zst")` 讀得到 80 個項目（頂層 `bin`、`lib`），28 個符號連結都是相對路徑，逐項 `tarfile.data_filter` 都通過；沒有實際解壓（Taylor 已經裝好）。發佈檔 sha256 `87bfafb2…f788d` 與第 1 段一致。
+
+`uv run ruff check`、`uv run ruff format --check` 對 experiments/2026-11-19-local-inference 通過；format 後的 `measure_llm.py` 用 `uv run python ... --ctx 2048 --repeat 1 --num-predict 8` 跑過一次正常。
+
+### 未完成與假設
+- AC3–AC5：受保護路徑，由人做（同第 1 段）。
+- 32k 變慢的原因推測是 Windows 驅動的 sysmem fallback，沒有查證。
+- 順序 B 的「程序增量」（torch `mem_get_info`）在有其他程序用 GPU 時不可靠，README 已註明只用 nvidia-smi。
