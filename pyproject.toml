@@ -13,6 +13,13 @@ dev = [
   "pytest>=9.2",
   "ruff>=0.17.4",
 ]
+# notebooks/ 用（T14 起）：ranx 是評分指標的對照 library，會帶進 numba。
+# 不放進 dev，CI 的 uv sync 不會安裝；本機用 uv sync --group notebook。
+notebook = [
+  "ipykernel>=7.4.0",
+  "nbconvert>=7.17.2",
+  "ranx>=0.3.21",
+]
 
 [build-system]
 requires = ["uv_build>=0.13.7,<0.14.0"]
