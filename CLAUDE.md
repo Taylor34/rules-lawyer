@@ -15,6 +15,7 @@
 src/rules_lawyer/
   ingest/        PDF 解析、切塊策略
   retrieval/     embedding、BM25、hybrid、rerank、版本過濾
+  generation/    生成器介面與 adapter（本機 Ollama、測試用假 adapter），依設定替換
   mcp_server/    MCP 薄殼，只呼叫 retrieval
 corpora/<名稱>/  語料設定（來源、版本、metadata 規則），不含語料本身
 eval/
