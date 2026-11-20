@@ -6,7 +6,7 @@ requires-python = ">=3.14,<3.15"
 dependencies = [
   # 文字層解析器，版本固定，理由見 docs/adr/0001-eval-dataset-format.md
   "pymupdf==2.1",
-  # retrieval 的向量運算（T27 起）。模型本身（FlagEmbedding、torch）不放進依賴，只在本機用 uv run --with 安裝
+  # retrieval 的向量運算（T27 起）。模型本身（FlagEmbedding、torch）不放進主依賴，放在 dependency group「model」
   "numpy>=2.5",
 ]
 
@@ -22,6 +22,14 @@ notebook = [
   "nbconvert>=7.17.2",
   "ranx>=0.3.21",
 ]
+# 模型推論用（embedding、之後的 reranker），只在本機 GPU 跑：torch 加 CUDA 套件有數 GB，CI 沒有 GPU。
+# 不放進 dev，CI 的 uv sync 不會安裝；本機用 uv run --group model ...（或 uv sync --group model）。
+# 版本固定，並與 tests/golden/ 的 golden 記錄的版本一致；間接依賴（transformers 等）由 uv.lock 鎖住。
+# 升級時要重產 golden（scripts/make_sparse_golden.py --force、notebooks/cosine.ipynb）。
+model = [
+  "FlagEmbedding==1.4.2",
+  "torch==2.15.0",
+]
 
 [build-system]
 requires = ["uv_build>=0.13.7,<0.14.0"]
@@ -34,7 +42,7 @@ addopts = ["--import-mode=importlib"]
 # 測試才能 import eval.harness（指令列用 python -m 時，目前目錄本來就在 sys.path）。
 pythonpath = ["."]
 # model：需要 FlagEmbedding 與 GPU 的模型整合測試，只在本機跑（CI 沒裝 FlagEmbedding，會自動 skip）。
-# 本機：uv run --with FlagEmbedding==1.4.2 --with torch==2.15.0 pytest -m model
+# 本機：uv run --group model pytest -m model
 markers = ["model: 需要模型與 GPU 的整合測試，只在本機跑"]
 
 [tool.ruff]

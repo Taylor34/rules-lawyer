@@ -1,8 +1,9 @@
 """embedding 模組的模型整合測試（只在本機跑，需要 FlagEmbedding 與 GPU）。
 
-CI 沒有安裝 FlagEmbedding，也沒有 GPU，整個檔案會 skip。本機執行：
+CI 沒有安裝 FlagEmbedding，也沒有 GPU，整個檔案會 skip。本機執行（套件在 dependency group「model」，
+版本由 uv.lock 鎖住）：
 
-    uv run --with FlagEmbedding==1.4.2 --with torch==2.15.0 pytest -m model -v
+    uv run --group model pytest -m model -v
 
 比對對象：
 

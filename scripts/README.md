@@ -595,13 +595,12 @@ report = validate_file("eval/dataset/w40k.toml", text_layers=provider)
 ### 前置條件
 
 - 本機 GPU，以及已下載到 HF 快取的 `BAAI/bge-m3`。
-- FlagEmbedding、torch 不在專案依賴裡（模型只在本機跑，CI 不安裝；見 `pyproject.toml` 的說明），用 `uv run --with` 臨時安裝，版本要和 `tests/golden/cosine_topk.json` 的 `package` 相同，不同時腳本會報錯結束。
+- FlagEmbedding、torch 在 `pyproject.toml` 的 dependency group `model`（模型只在本機跑，CI 不安裝），版本由 `uv.lock` 鎖住，用 `uv run --group model` 執行。版本要和 `tests/golden/cosine_topk.json` 的 `package` 相同，不同時腳本會報錯結束。
 
 ### 用法與參數
 
 ```sh
-HF_HUB_OFFLINE=1 uv run --with FlagEmbedding==1.4.2 --with torch==2.15.0 \
-    python scripts/make_sparse_golden.py [--out <路徑>] [--force]
+HF_HUB_OFFLINE=1 uv run --group model python scripts/make_sparse_golden.py [--out <路徑>] [--force]
 ```
 
 | 參數 | 說明 |

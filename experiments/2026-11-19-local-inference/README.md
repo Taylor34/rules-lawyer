@@ -23,10 +23,10 @@ CLAUDE.md 估計 bge-m3 與 reranker 各約 1.1GB（fp16）、本機 7–8B LLM 
 | 本機 LLM | Ollama 0.40.16（systemd user service，綁 127.0.0.1:11434），`qwen3:8b` Q4_K_M |
 | 腳本 | [measure_vram.py](measure_vram.py)（bge-m3、reranker）、[measure_llm.py](measure_llm.py)（本機 LLM）；結果 JSON 寫到 `data/t16/`，不進版控 |
 
-套件不屬於專案依賴，用 `uv run --with` 臨時安裝：
+量測當時（2026-11-19）套件不屬於專案依賴，用 `uv run --python 3.14 --with FlagEmbedding==1.4.2 --with torch==2.15.0` 臨時安裝。之後套件改放進 dependency group `model`，`uv.lock` 鎖住的版本和上表相同，重跑時用：
 
 ```bash
-uv run --python 3.14 --with FlagEmbedding==1.4.2 --with torch==2.15.0 \
+uv run --group model \
     python experiments/2026-11-19-local-inference/measure_vram.py --out data/t16/vram.json
 ```
 
@@ -223,7 +223,7 @@ ollama run qwen3:8b "hello" && ollama ps   # PROCESSOR 欄位要是 100% GPU
 uv run python experiments/2026-11-19-local-inference/measure_llm.py --out data/t16/llm_alone.json
 
 # AC6 順序 A：bge-m3、reranker 常駐後，再量 LLM
-uv run --python 3.14 --with FlagEmbedding==1.4.2 --with torch==2.15.0 \
+uv run --group model \
     python experiments/2026-11-19-local-inference/measure_vram.py \
     --out data/t16/vram_hold.json --max-lengths 2048 --batches 8 --hold 1200 &
 # 等輸出出現 "holding" 後：

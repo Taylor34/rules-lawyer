@@ -10,8 +10,8 @@
   包含 PyTorch 快取但不含 CUDA context；context 另外由執行前後的 nvidia-smi 換算。
   WSL 的 nvidia-smi 看不到個別程序，所以用整張卡的差值；Windows 桌面的用量會浮動，誤差約數十 MiB。
 
-執行（需另外安裝，不屬於專案依賴）：
-    uv run --python 3.14 --with FlagEmbedding==1.4.2 --with torch==2.15.0 \
+執行（套件在 dependency group「model」）：
+    uv run --group model \
         python experiments/2026-11-19-local-inference/measure_vram.py --out <json>
 """
 
