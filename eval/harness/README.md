@@ -1,10 +1,10 @@
 # eval/harness
 
-評測框架。內容有評測集的格式定義、loader 與 validator（T12），以及範圍覆蓋的檢索評分（T15）；格式與計分規則依 [ADR-0001](../../docs/adr/0001-eval-dataset-format.md)（schema 1）。
+評測框架。內容有評測集的格式定義、loader 與 validator（T12），範圍覆蓋的檢索評分（T15），以及作答 runner（T18，v0 不檢索直接作答）；格式與計分規則依 [ADR-0001](../../docs/adr/0001-eval-dataset-format.md)（schema 1）。
 
-- 只用標準函式庫，不依賴 `rules_lawyer`。
+- 只用標準函式庫。作答 runner（`answer.py` 與 `cli.py` 的 `answer`）另外依賴 `rules_lawyer.generation` 的生成器介面；其餘模組不依賴 `rules_lawyer`。
 - 不在 `src/` 的套件內，import 路徑是 `eval.harness`，要從 repo 根目錄執行。
-- 本目錄的程式只讀 `eval/dataset/`，不寫入。測試一律用 `tests/eval_harness/` 的假資料。
+- 本目錄的程式只讀 `eval/dataset/`，不寫入。作答的輸出含模型的回答，寫到 `data/`（不進版控）。測試一律用 `tests/eval_harness/` 的假資料。
 
 | 檔案 | 內容 |
 |---|---|
@@ -15,7 +15,8 @@
 | `scoring.py` | 檢索結果的格式、截斷（前 k 名、固定 token 預算）、覆蓋率、找到、命中、版本干擾 |
 | `stats.py` | 配對比較：勝／負／平與 exact McNemar |
 | `evaluate.py` | 跑評測（逐題結果與彙總）、設定雜湊、健全性檢查 |
-| `cli.py` | 指令列工具：`validate`、`score`、`sanity`、`compare` |
+| `answer.py` | 作答 runner：逐題呼叫生成器（v0 不附參考文字），輸出回答、model ID、參數、延遲與 token |
+| `cli.py` | 指令列工具：`validate`、`score`、`sanity`、`compare`、`answer` |
 
 ## 讀取評測集
 
@@ -128,6 +129,61 @@ from eval.harness import EvalConfig, evaluate, load_dataset, paired_compare
 dataset = load_dataset("eval/dataset/w40k.toml")
 report = evaluate(dataset, retrieve, EvalConfig(retriever="bm25:v1"))
 report["summary"]["variants"]["clear"]["metrics"]["k=5"]["1.0"]["recall"]
+```
+
+## 作答：`answer`（v0 runner）
+
+v0 是純 LLM baseline：每一題只把題目交給生成器，不檢索、不附參考文字。生成器用 `rules_lawyer.generation` 的 adapter（設定格式見 `src/rules_lawyer/generation/registry.py`）。
+
+```sh
+# 本機 Ollama（adapter 預設 qwen3:8b），跑 dev、ready 的題目的清楚版
+uv run python -m eval.harness answer eval/dataset/w40k.toml --adapter ollama
+
+# 用假 adapter 試跑（不需要 GPU 與推論服務）
+uv run python -m eval.harness answer tests/eval_harness/fixtures/example.toml \
+    --adapter fake --out data/answers/example.json
+```
+
+| 參數 | 說明 |
+|---|---|
+| `path` | 評測集檔案（TOML） |
+| `--generator-config JSON檔` | 生成器設定（JSON 物件）。下面四個參數會覆蓋檔案裡的值 |
+| `--adapter` | adapter 名稱（`fake`、`ollama`）；預設 `ollama` |
+| `--model` | 模型名稱；沒給就用 adapter 的預設 |
+| `--temperature` | 取樣溫度；預設 `0.0` |
+| `--seed` | 亂數種子；預設 `0` |
+| `--split` | `dev`（預設）或 `test`。test 必須明確指定 |
+| `--variant` | 查詢版本 `clear`（預設）、`vague`、`en`，可重複。題目沒有該版本的文字時略過，列在 `summary.skipped` |
+| `--status` | 要跑的題目狀態，可重複；預設 `ready`。閉卷作答不需要位置，要先試跑 draft 的題目可以加 `--status draft` |
+| `--out` | 輸出檔案；沒給就寫到 `data/answers/<系統>_<評測集名稱>-<版本>_<split>_<設定雜湊前 12 碼>.json` |
+
+- **temperature 與 seed 一律固定**：指令列與設定檔都沒給時用預設值，並明確傳給 adapter。生成器的 `describe()["params"]` 沒有回報這兩個值時直接拒絕，一題都不問。
+- 彙總印到 stderr。結束碼：`0` 全部答完；`1` 有題目生成失敗（輸出照寫，該題的 `error` 有訊息）；`2` 參數錯誤、評測集沒通過檢查或生成器設定不對。
+- 輸出含模型的回答，可能帶出語料內容，**只能放 `data/`**；`experiments/` 只寫輸出的位置與設定雜湊。
+
+輸出（JSON，`format` 為 `rules-lawyer/answer-run@1`）：
+
+| 欄位 | 內容 |
+|---|---|
+| `created_at` | 執行時間（UTC） |
+| `system` | `v0-closed-book` |
+| `dataset` | 評測集的 `name`、`version`、`schema`、`sha256`、`split` |
+| `model`、`sampling` | model ID，以及 `temperature`、`seed` |
+| `generator` | 生成器的 `describe()`：adapter、model、全部參數、prompt 版本 |
+| `config`、`config_hash` | 這次執行的設定（系統、生成器、split、查詢版本、狀態）與它的 sha256 |
+| `summary` | 題數、回答數、失敗數、略過的題目、到達生成上限的題數、token 總數、延遲（總和、平均、中位數、最大） |
+| `results[]` | 逐題：`id`、`type`、`status`、`variant`、`question`（送給生成器的題目）、`answer`、`finish_reason`、`prompt_tokens`、`completion_tokens`、`latency_s`、`usage_detail`（adapter 特有的細項）、`error` |
+
+輸出不含參考答案與判定要點，評分時另外對照評測集。拿不到的 token 數是 `null`，彙總遇到 `null` 就不加總。
+
+在程式裡使用：
+
+```python
+from eval.harness import AnswerConfig, load_dataset, run_answers
+from rules_lawyer.generation import create_generator
+
+generator = create_generator({"adapter": "ollama", "temperature": 0.0, "seed": 0})
+report = run_answers(load_dataset("eval/dataset/w40k.toml"), generator, AnswerConfig())
 ```
 
 ## 檢查評測集
@@ -244,3 +300,5 @@ def provider(doc_id: str) -> TextLayer | None:
 - **不檢查 `id` 是否連號、`[[documents]]` 是否有沒被引用的文件。** ADR-0001 沒有要求。
 - **評分的門檻比較用精確分數。** 覆蓋率以 `Fraction` 計算，再與門檻比較，避免浮點誤差（例如 49/100 對 0.5）；輸出的覆蓋率才轉成浮點數。
 - **跑 test 不會自動寫實驗紀錄。** ADR-0001 第 6 節要求把每次 test 執行記進實驗紀錄；目前只在 stderr 提醒，由人記錄。
+- **固定 temperature 與 seed 不保證回答逐字相同。** 2026-11-20 用 Ollama、`qwen3:8b`、temperature 0、seed 0 對同樣 8 題連跑三次，回答逐字相同的題數是 3/8（第 1、2 次）與 7/8（第 2、3 次）；原因沒有查證。比較兩個系統時，以同一份輸出檔為準，不要假設重跑會得到同一份回答。
+- **`answer` 不檢查 `--out` 是否在 `data/` 底下。** 預設路徑在 `data/answers/`；自己指定路徑時要放在 `data/`。
