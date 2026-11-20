@@ -409,14 +409,54 @@ pre.raw { white-space: pre-wrap; }
     return parts.join("/");
   }
 
+  function safeDecode(s) {
+    try { return decodeURIComponent(s); } catch (e) { return s; }
+  }
+
+  // 文件頁的網址是 #/<路徑>，連到標題時再接 #<錨點>，例如 #/glossary.md#token
+  function docHref(path, anchor) {
+    return "#/" + encodeURI(path) + (anchor ? "#" + encodeURIComponent(anchor) : "");
+  }
+
+  // 依 GitHub 的規則產生標題錨點：轉小寫、去掉標點與符號、空白換成連字號；
+  // 同名標題第二個起加 -1、-2。這樣 Markdown 裡寫給 GitHub 的錨點在索引頁也能用。
+  function slugify(text) {
+    return text.trim().toLowerCase().replace(/[^\p{L}\p{M}\p{N}\p{Pc} -]/gu, "").replace(/ /g, "-");
+  }
+
+  // 錨點記在 data-anchor 而不是 id，避免和索引頁本身的 id（nav、view、count…）撞名
+  function addAnchors() {
+    const seen = new Set();
+    for (const h of $("#view").querySelectorAll(".doc h1, .doc h2, .doc h3, .doc h4, .doc h5, .doc h6")) {
+      const base = slugify(h.textContent);
+      let slug = base;
+      for (let n = 1; seen.has(slug); n++) slug = base + "-" + n;
+      seen.add(slug);
+      h.dataset.anchor = slug;
+    }
+  }
+
+  function scrollToAnchor(anchor) {
+    const el = Array.from($("#view").querySelectorAll("[data-anchor]")).find(h => h.dataset.anchor === anchor);
+    if (el) el.scrollIntoView();
+    return Boolean(el);
+  }
+
   function fixLinks(doc) {
     for (const a of $("#view").querySelectorAll(".doc a[href]")) {
       const href = a.getAttribute("href");
-      if (/^([a-z][a-z0-9+.-]*:|#|\/)/i.test(href)) continue;
-      const [p] = href.split("#");
-      const t = resolve(doc.dir, decodeURIComponent(p));
+      // 同一份文件內的錨點
+      if (href.startsWith("#")) {
+        a.setAttribute("href", docHref(doc.path, safeDecode(href.slice(1))));
+        continue;
+      }
+      if (/^([a-z][a-z0-9+.-]*:|\/)/i.test(href)) continue;
+      const i = href.indexOf("#");
+      const p = i < 0 ? href : href.slice(0, i);
+      const anchor = i < 0 ? "" : safeDecode(href.slice(i + 1));
+      const t = resolve(doc.dir, safeDecode(p));
       const target = [t, t ? t + "/README.md" : "README.md"].find(c => byPath.has(c));
-      a.setAttribute("href", target ? "#/" + encodeURI(target) : encodeURI(t));
+      a.setAttribute("href", target ? docHref(target, anchor) : encodeURI(t) + (i < 0 ? "" : href.slice(i)));
     }
     // 圖片的相對路徑是相對於文件所在目錄寫的，索引頁位於 docs/，要換算成相對於 docs/ 的路徑
     for (const img of $("#view").querySelectorAll(".doc img[src]")) {
@@ -503,9 +543,10 @@ pre.raw { white-space: pre-wrap; }
       (doc.updated ? "<span>更新 " + esc(doc.updated) + "</span>" : "") +
       (doc.status ? '<span class="badge">' + esc(doc.status) + "</span>" : "") +
       '</div><div class="doc">' + body + "</div>";
+    addAnchors();
     fixLinks(doc);
-    renderMermaid();
     document.title = doc.title + " · rules-lawyer 文件";
+    return renderMermaid();
   }
 
   // ---- 狀態同步與路由 ----
@@ -521,8 +562,17 @@ pre.raw { white-space: pre-wrap; }
     renderResults(items);
   }
 
+  // 網址的 hash 拆成文件路徑與錨點：#/glossary.md#token → { path: "glossary.md", anchor: "token" }
+  function currentRoute() {
+    const h = location.hash.replace(/^#\/?/, "");
+    const i = h.indexOf("#");
+    let path = i < 0 ? h : h.slice(0, i);
+    try { path = decodeURI(path); } catch (e) { /* 保留原字串 */ }
+    return { path, anchor: i < 0 ? "" : safeDecode(h.slice(i + 1)) };
+  }
+
   function currentPath() {
-    return decodeURI(location.hash.replace(/^#\/?/, ""));
+    return currentRoute().path;
   }
 
   function markActive() {
@@ -530,20 +580,35 @@ pre.raw { white-space: pre-wrap; }
     for (const a of $$("nav a")) a.classList.toggle("active", a.dataset.path === p);
   }
 
+  let shownPath = null;  // 目前畫在頁面上的文件
+
   function route() {
-    const p = currentPath();
+    const { path: p, anchor } = currentRoute();
+    // 同一份文件內跳到另一個標題：不重畫，只捲動
+    if (p && p === shownPath && anchor) {
+      scrollToAnchor(anchor);
+      return;
+    }
+    shownPath = null;
+    let rendered = null;
     if (!p) {
       renderHome();
       document.title = "rules-lawyer 文件";
     } else if (byPath.has(p)) {
       // 展開目前文件所在的資料夾，讓側欄看得到目前位置
       expanded.add(byPath.get(p).dir);
-      renderDoc(byPath.get(p));
+      rendered = renderDoc(byPath.get(p));
+      shownPath = p;
     } else {
       $("#view").innerHTML = '<h1>找不到文件</h1><p class="mono">' + esc(p) + '</p><p><a href="#/">回到起始頁</a></p>';
     }
     update();
-    window.scrollTo(0, 0);
+    if (!(anchor && scrollToAnchor(anchor))) window.scrollTo(0, 0);
+    // Mermaid 圖畫完會改變版面高度，網址沒變的話再捲一次，才會停在正確的標題
+    if (anchor && rendered) {
+      const hash = location.hash;
+      rendered.then(() => { if (location.hash === hash) scrollToAnchor(anchor); });
+    }
   }
 
   document.addEventListener("input", e => {
