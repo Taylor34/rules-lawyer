@@ -8,8 +8,13 @@ CI 沒有安裝 FlagEmbedding，也沒有 GPU，整個檔案會 skip。本機執
 
 - dense：T16 的 golden（tests/golden/cosine_topk.json，由 notebooks/cosine.ipynb 以 FlagEmbedding
   官方輸出產生）。向量與分數容差 = golden 的 atol（1e-3），每個查詢的 top-k 排序要完全相同。
-- sparse：golden 沒有 sparse，改和同一個模型的官方 `compute_lexical_matching_score` 比對，
-  確認格式轉換（字串 id → int）與 `sparse_scores` 沒有改變分數，且每個查詢的文件排序一致。
+- sparse 有兩種比對：
+  - 即時：和同一次執行裡官方的 `compute_lexical_matching_score` 比對，確認格式轉換（字串 id → int）
+    與 `sparse_scores` 沒有改變分數，且每個查詢的文件排序一致。
+  - 固定基準：sparse golden（tests/golden/bge_m3_sparse.json，由 scripts/make_sparse_golden.py
+    以官方輸出產生）。權重與分數容差 = golden 的 atol（1e-3）。不比對完整排序：0 分的文件之間
+    是平手，而且有些相鄰名次的分差小於 atol，fp16 誤差就可能對調。分數都在 atol 內時，golden 中
+    分差大於 2 × atol 的兩篇文件順序必然不變，所以分數比對已涵蓋有意義的排序。
 """
 
 import json
@@ -123,3 +128,52 @@ def test_truncation_is_reported(embedder):
     result = embedder.encode(["short text", long_text])
     assert result.truncated == (1,)
     assert result.dense.shape[0] == 2
+
+
+SPARSE_GOLDEN_PATH = (
+    Path(__file__).resolve().parents[1] / "golden" / "bge_m3_sparse.json"
+)
+
+
+@pytest.fixture(scope="module")
+def sparse_golden():
+    return json.loads(SPARSE_GOLDEN_PATH.read_text(encoding="utf-8"))
+
+
+def _max_weight_diff(ours, golden_weights):
+    """sparse 向量與 golden 權重的最大差距；缺少的 token 視為 0，權重很小的 token 出現或消失不會誤報。"""
+    diff = 0.0
+    for vec, weights in zip(ours, golden_weights, strict=True):
+        expected = {int(k): v for k, v in weights.items()}
+        for t in vec.keys() | expected.keys():
+            diff = max(diff, abs(vec.get(t, 0.0) - expected.get(t, 0.0)))
+    return diff
+
+
+def test_sparse_golden_matches_settings(sparse_golden, golden):
+    import importlib.metadata
+
+    # encoded 用的是 dense golden 的文字與設定，兩份 golden 要一致
+    for key in ("model", "package", "use_fp16", "max_length", "docs", "queries"):
+        assert sparse_golden[key] == golden[key], key
+    assert (
+        sparse_golden["package"]
+        == f"FlagEmbedding=={importlib.metadata.version('FlagEmbedding')}"
+    )
+
+
+def test_sparse_weights_match_golden(encoded, sparse_golden):
+    docs, queries = encoded
+    atol = sparse_golden["atol"]
+    assert _max_weight_diff(docs.sparse, sparse_golden["doc_weights"]) <= atol
+    assert _max_weight_diff(queries.sparse, sparse_golden["query_weights"]) <= atol
+
+
+def test_sparse_scores_match_golden(encoded, sparse_golden):
+    docs, queries = encoded
+    np.testing.assert_allclose(
+        sparse_scores(queries.sparse, docs.sparse),
+        np.array(sparse_golden["scores"]),
+        rtol=0,
+        atol=sparse_golden["atol"],
+    )

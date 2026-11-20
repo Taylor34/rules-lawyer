@@ -580,3 +580,62 @@ report = validate_file("eval/dataset/w40k.toml", text_layers=provider)
 ### 會改動的外部物件
 
 無。只讀取文字層根目錄下的 `.txt` 與 `.json`。
+
+## make_sparse_golden.py
+
+### 用途
+
+產生 bge-m3 sparse（lexical weights）的 golden `tests/golden/bge_m3_sparse.json`，讓 sparse 和 dense 一樣有固定基準可以比對（Asana `1220706730420595`）。
+
+- **只用官方套件 FlagEmbedding 的輸出，不 import `rules_lawyer`**。golden 是 `rules_lawyer` 的驗收標準，受測的程式不能參與產生答案（`docs/plan.md` 2.1）。
+- 輸入沿用 `tests/golden/cosine_topk.json` 的 `docs`、`queries`（自己撰寫的假句子），模型、`use_fp16`、`max_length`、`atol` 也照它的設定。
+- 從本機 HF 快取解析出的 snapshot 目錄載入模型，記下的 `model_revision` 就是實際用到的權重。
+- `tests/golden/` 是受保護路徑：腳本由人執行，或在人主導的 session 裡執行，產出的檔案由人審查後 commit。
+
+### 前置條件
+
+- 本機 GPU，以及已下載到 HF 快取的 `BAAI/bge-m3`。
+- FlagEmbedding、torch 不在專案依賴裡（模型只在本機跑，CI 不安裝；見 `pyproject.toml` 的說明），用 `uv run --with` 臨時安裝，版本要和 `tests/golden/cosine_topk.json` 的 `package` 相同，不同時腳本會報錯結束。
+
+### 用法與參數
+
+```sh
+HF_HUB_OFFLINE=1 uv run --with FlagEmbedding==1.4.2 --with torch==2.15.0 \
+    python scripts/make_sparse_golden.py [--out <路徑>] [--force]
+```
+
+| 參數 | 說明 |
+|---|---|
+| `--out <路徑>` | 輸出路徑，預設 `tests/golden/bge_m3_sparse.json`。先輸出到暫存位置檢查時使用。 |
+| `--force` | 輸出檔已存在時覆寫。 |
+
+`HF_HUB_OFFLINE=1` 讓腳本只用本機快取，不會在執行時抓到 HF 上較新的模型版本。
+
+### 冪等行為
+
+輸出檔已存在且沒有 `--force` 時，不寫入、結束碼 1。同一個環境（套件版本、模型 revision、GPU）重跑，輸出相同；fp16 推論在不同環境可能有微小差異。
+
+升級套件或模型時的用法：加 `--force` 重跑，腳本在覆寫前印出新舊分數與權重的最大差距，用來判斷這次升級讓 sparse 輸出漂移了多少。
+
+### 輸出說明
+
+輸出檔是 JSON（`indent=2`、UTF-8），欄位：
+
+| 欄位 | 說明 |
+|---|---|
+| `model`、`model_revision` | 模型名稱與 HF snapshot 的 commit hash。 |
+| `package`、`torch`、`transformers` | 產生時的套件版本。 |
+| `use_fp16`、`max_length`、`atol` | 沿用 dense golden 的設定；`atol` 是模型輸出和 golden 比對的容差。 |
+| `inputs_from` | 輸入文字的來源檔。 |
+| `docs`、`queries` | 輸入文字（複製一份，golden 自成一體）。 |
+| `doc_weights`、`query_weights` | 每段文字的官方 lexical weights，`{token id 字串: 權重}`，依 token id 排序。 |
+| `tokens` | 出現過的 token id 對應的 token 字串，方便審查。 |
+| `scores` | 官方 `compute_lexical_matching_score` 的分數，形狀（查詢數, 文件數）。 |
+
+stdout 印出寫入的路徑、段數與每段文件的 token 數；覆寫時另印新舊差距。錯誤印在 stderr。
+
+結束碼：`0` 成功；`1` 輸出檔已存在（沒有 `--force`），或 FlagEmbedding 版本和 dense golden 不同；`2` 參數錯誤。
+
+### 會改動的外部物件
+
+只寫 `--out` 指定的檔案。不連網（設了 `HF_HUB_OFFLINE=1` 時）。
