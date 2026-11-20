@@ -8,8 +8,7 @@ max_length 也照它的設定，讓 dense 與 sparse 兩份 golden 在同一個�
 
 用法（本機，需要 GPU）：
 
-    HF_HUB_OFFLINE=1 uv run --with FlagEmbedding==1.4.2 --with torch==2.15.0 \\
-        python scripts/make_sparse_golden.py [--out PATH] [--force]
+    HF_HUB_OFFLINE=1 uv run --group model python scripts/make_sparse_golden.py [--out PATH] [--force]
 
 輸出檔已存在時不覆寫，除非加 --force；覆寫時先印出新舊分數與權重的最大差距，作為升級時的漂移紀錄。
 """

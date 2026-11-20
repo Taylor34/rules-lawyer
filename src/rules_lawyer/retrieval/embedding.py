@@ -212,8 +212,8 @@ class BgeM3Embedder:
                 from FlagEmbedding import BGEM3FlagModel
             except ImportError as e:
                 raise EmbeddingError(
-                    "需要 FlagEmbedding（本機執行，不在專案依賴裡）："
-                    "uv run --with FlagEmbedding==1.4.2 --with torch==2.15.0 ..."
+                    "需要 FlagEmbedding（本機執行，在 dependency group「model」）："
+                    "uv run --group model ..."
                 ) from e
             cfg = self.config
             self._model = BGEM3FlagModel(
