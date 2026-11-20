@@ -1,16 +1,38 @@
 """評測框架的指令列工具。在 repo 根目錄執行：
 
     uv run python -m eval.harness validate <評測集檔案>
+    uv run python -m eval.harness score <評測集檔案> --retriever 模組:函式
+    uv run python -m eval.harness sanity <評測集檔案> --retriever 模組:函式 --text-layers 模組:函式
+    uv run python -m eval.harness compare <A.json> <B.json> --k 5
 
 用法與結束碼見 README.md。
 """
 
 import argparse
+import functools
 import importlib
+import json
 import sys
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from pathlib import Path
+from typing import Any
 
+from .evaluate import (
+    DEFAULT_KS,
+    DEFAULT_TOKEN_BUDGETS,
+    DEFAULT_VARIANTS,
+    FORMAT,
+    SANITY_MINIMUM,
+    VARIANTS,
+    EvalConfig,
+    SanityError,
+    evaluate,
+    hits_from_report,
+    sanity_check,
+)
+from .loader import DatasetError, load_dataset
+from .scoring import Cutoff, ResultError, threshold_key
+from .stats import paired_compare
 from .textlayer import TextLayerProvider
 from .validator import Report, count_by_type, validate_file
 
@@ -45,8 +67,141 @@ def main(argv: Sequence[str] | None = None) -> int:
         action="store_true",
         help="每個類型的總數、dev、test 都要剛好等於配額（1.0.0 定版時用）",
     )
-    args = parser.parse_args(argv)
 
+    score = commands.add_parser(
+        "score",
+        help="跑檢索評測，輸出逐題結果 JSON",
+        description="用評測集的題目呼叫檢索器，依範圍覆蓋計分，輸出逐題結果與彙總（JSON）。"
+        "同時報固定 k 與固定 token 預算的 recall。",
+    )
+    score.add_argument("path", type=Path, help="評測集檔案（TOML）")
+    _add_retriever_args(score)
+    score.add_argument(
+        "--variant",
+        action="append",
+        choices=sorted(VARIANTS),
+        help=f"查詢版本，可重複；預設 {' '.join(DEFAULT_VARIANTS)}",
+    )
+    score.add_argument(
+        "--k",
+        type=_positive_int,
+        nargs="+",
+        default=list(DEFAULT_KS),
+        metavar="K",
+        help=f"前 k 名截斷，可給多個；預設 {' '.join(map(str, DEFAULT_KS))}",
+    )
+    score.add_argument(
+        "--token-budget",
+        type=_non_negative_int,
+        nargs="+",
+        default=list(DEFAULT_TOKEN_BUDGETS),
+        metavar="TOKENS",
+        help="固定 token 預算截斷，可給多個；預設 "
+        + " ".join(map(str, DEFAULT_TOKEN_BUDGETS)),
+    )
+    score.add_argument(
+        "--out", type=Path, help="輸出檔案；沒給就寫到 stdout。建議放在 data/ 底下"
+    )
+
+    sanity = commands.add_parser(
+        "sanity",
+        help="健全性檢查：以答案原文為查詢的 recall@1",
+        description="每個必要段落以主要位置的原文為查詢，量 recall@1；"
+        f"預設門檻 1.0、合格線 {SANITY_MINIMUM}。合格結束碼 0，不合格 1。",
+    )
+    sanity.add_argument("path", type=Path, help="評測集檔案（TOML）")
+    _add_retriever_args(sanity)
+    sanity.add_argument(
+        "--text-layers",
+        metavar="模組:函式",
+        required=True,
+        help="提供文字層的函式，用來取出答案原文；真實語料用 scripts.text_layers:provider",
+    )
+    sanity.add_argument(
+        "--threshold",
+        type=float,
+        default=1.0,
+        help="找到的門檻（覆蓋率 >=）；預設 1.0",
+    )
+    sanity.add_argument(
+        "--minimum",
+        type=float,
+        default=SANITY_MINIMUM,
+        help=f"recall@1 的合格線；預設 {SANITY_MINIMUM}",
+    )
+    sanity.add_argument("--out", type=Path, help="輸出檔案；沒給就寫到 stdout")
+
+    compare = commands.add_parser(
+        "compare",
+        help="配對比較兩份 score 輸出：勝／負／平與 exact McNemar",
+        description="以題為單位比較兩份 score 的輸出（A 對 B）。兩份必須是同一份評測集"
+        "（sha256 相同）、同一個 split。--k 與 --token-budget 恰好給一個。",
+    )
+    compare.add_argument("a", type=Path, help="A 的 score 輸出（JSON）")
+    compare.add_argument("b", type=Path, help="B 的 score 輸出（JSON）")
+    compare.add_argument(
+        "--variant",
+        choices=sorted(VARIANTS),
+        default="clear",
+        help="查詢版本；預設 clear",
+    )
+    which = compare.add_mutually_exclusive_group(required=True)
+    which.add_argument("--k", type=_positive_int, help="比較前 k 名的命中")
+    which.add_argument(
+        "--token-budget", type=_non_negative_int, help="比較固定 token 預算的命中"
+    )
+    compare.add_argument(
+        "--threshold",
+        type=float,
+        default=1.0,
+        help="門檻；預設 1.0（完全覆蓋）",
+    )
+
+    args = parser.parse_args(argv)
+    handler: Callable[[argparse.Namespace], int] = {
+        "validate": _run_validate,
+        "score": _run_score,
+        "sanity": _run_sanity,
+        "compare": _run_compare,
+    }[args.command]
+    return handler(args)
+
+
+def _add_retriever_args(sub: argparse.ArgumentParser) -> None:
+    sub.add_argument(
+        "--retriever",
+        metavar="模組:函式",
+        required=True,
+        help="檢索器：輸入查詢字串，回傳依排名排好的結果（rank、doc、spans、tokens）",
+    )
+    sub.add_argument(
+        "--retriever-params",
+        metavar="JSON",
+        help="傳給檢索器的關鍵字參數（JSON 物件），會列入設定雜湊",
+    )
+    sub.add_argument(
+        "--split",
+        choices=("dev", "test"),
+        default="dev",
+        help="要跑的 split；預設 dev。test 必須明確指定（ADR-0001 第 6 節）",
+    )
+
+
+def _positive_int(value: str) -> int:
+    number = int(value)
+    if number < 1:
+        raise argparse.ArgumentTypeError(f"要是正整數：{value}")
+    return number
+
+
+def _non_negative_int(value: str) -> int:
+    number = int(value)
+    if number < 0:
+        raise argparse.ArgumentTypeError(f"要是非負整數：{value}")
+    return number
+
+
+def _run_validate(args: argparse.Namespace) -> int:
     try:
         provider = _load_provider(args.text_layers) if args.text_layers else None
         report = validate_file(
@@ -60,17 +215,196 @@ def main(argv: Sequence[str] | None = None) -> int:
     return EXIT_OK if report.ok else EXIT_INVALID
 
 
-def _load_provider(spec: str) -> TextLayerProvider:
+def _prepare(
+    args: argparse.Namespace,
+    variants: Sequence[str] | None,
+    cutoffs: tuple[Cutoff, ...] | None,
+) -> tuple[Any, Callable[..., Any], EvalConfig]:
+    """score 與 sanity 共用：載入評測集、檢索器與設定。"""
+    dataset = load_dataset(args.path)
+    params = _parse_params(args.retriever_params)
+    retrieve = _load_callable(args.retriever, "--retriever")
+    if params:
+        retrieve = functools.partial(retrieve, **params)
+    config = EvalConfig(
+        retriever=args.retriever,
+        retriever_params=params,
+        split=args.split,
+        variants=tuple(variants or DEFAULT_VARIANTS),
+        cutoffs=cutoffs or (Cutoff(k=1),),
+    )
+    if args.split == "test":
+        print(
+            "注意：這次跑的是 test split。依 ADR-0001 第 6 節，請把這次執行記進實驗紀錄。",
+            file=sys.stderr,
+        )
+    return dataset, retrieve, config
+
+
+def _run_score(args: argparse.Namespace) -> int:
+    cutoffs = tuple(Cutoff(k=k) for k in dict.fromkeys(args.k)) + tuple(
+        Cutoff(token_budget=b) for b in dict.fromkeys(args.token_budget)
+    )
+    try:
+        dataset, retrieve, config = _prepare(
+            args, list(dict.fromkeys(args.variant or ())), cutoffs
+        )
+        report = evaluate(dataset, retrieve, config)
+    except (_UsageError, OSError, DatasetError, ResultError, ValueError) as error:
+        print(f"無法評測：{error}", file=sys.stderr)
+        return EXIT_USAGE
+    _write_json(report, args.out)
+    _print_score_summary(report)
+    return EXIT_OK
+
+
+def _run_sanity(args: argparse.Namespace) -> int:
+    try:
+        dataset, retrieve, config = _prepare(args, None, None)
+        provider = _load_provider(args.text_layers)
+        report = sanity_check(
+            dataset,
+            retrieve,
+            provider,
+            config,
+            threshold=args.threshold,
+            minimum=args.minimum,
+        )
+    except (
+        _UsageError,
+        OSError,
+        DatasetError,
+        ResultError,
+        SanityError,
+        ValueError,
+    ) as error:
+        print(f"無法檢查：{error}", file=sys.stderr)
+        return EXIT_USAGE
+    _write_json(report, args.out)
+    total = report["passages_total"]
+    if total == 0:
+        print("健全性檢查：沒有可以檢查的必要段落（ready 的題目）。", file=sys.stderr)
+    else:
+        print(
+            f"健全性檢查：recall@1 = {report['recall_at_1']:.4f}"
+            f"（{report['passages_found']}/{total}，門檻 {args.threshold}，"
+            f"合格線 {args.minimum}）→ {'合格' if report['passed'] else '不合格'}",
+            file=sys.stderr,
+        )
+    return EXIT_OK if report["passed"] else EXIT_INVALID
+
+
+def _run_compare(args: argparse.Namespace) -> int:
+    cutoff = (
+        Cutoff(k=args.k)
+        if args.k is not None
+        else Cutoff(token_budget=args.token_budget)
+    )
+    try:
+        a = _read_report(args.a)
+        b = _read_report(args.b)
+        for key in ("sha256", "split"):
+            if a["dataset"].get(key) != b["dataset"].get(key):
+                raise _UsageError(
+                    f"兩份輸出的評測集 {key} 不同：{a['dataset'].get(key)} 與 "
+                    f"{b['dataset'].get(key)}"
+                )
+        hits_a = hits_from_report(
+            a, variant=args.variant, cutoff=cutoff, threshold=args.threshold
+        )
+        hits_b = hits_from_report(
+            b, variant=args.variant, cutoff=cutoff, threshold=args.threshold
+        )
+        comparison = paired_compare(hits_a, hits_b)
+    except (_UsageError, OSError, KeyError, ValueError) as error:
+        print(f"無法比較：{error}", file=sys.stderr)
+        return EXIT_USAGE
+    output = {
+        "dataset": a["dataset"],
+        "variant": args.variant,
+        "cutoff": cutoff.to_json(),
+        "threshold": threshold_key(args.threshold),
+        "a": {"path": str(args.a), "config_hash": a["config_hash"]},
+        "b": {"path": str(args.b), "config_hash": b["config_hash"]},
+        **comparison.to_json(),
+    }
+    _write_json(output, None)
+    return EXIT_OK
+
+
+def _read_report(path: Path) -> dict[str, Any]:
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except json.JSONDecodeError as error:
+        raise _UsageError(f"{path} 不是合法的 JSON：{error}") from error
+    if not isinstance(data, dict) or data.get("format") != FORMAT:
+        raise _UsageError(f"{path} 不是 score 的輸出（format 應為 {FORMAT}）")
+    return data
+
+
+def _parse_params(raw: str | None) -> dict[str, Any]:
+    if not raw:
+        return {}
+    try:
+        params = json.loads(raw)
+    except json.JSONDecodeError as error:
+        raise _UsageError(f"--retriever-params 不是合法的 JSON：{error}") from error
+    if not isinstance(params, dict):
+        raise _UsageError("--retriever-params 要是 JSON 物件")
+    return params
+
+
+def _write_json(data: Any, out: Path | None) -> None:
+    text = json.dumps(data, ensure_ascii=False, indent=2) + "\n"
+    if out is None:
+        sys.stdout.write(text)
+    else:
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_text(text, encoding="utf-8")
+        print(f"已寫入 {out}", file=sys.stderr)
+
+
+def _print_score_summary(report: dict[str, Any]) -> None:
+    """彙總印到 stderr，stdout 只留 JSON。"""
+    dataset = report["dataset"]
+    summary = report["summary"]
+    err = sys.stderr
+    print(
+        f"評測集：{dataset['name']} {dataset['version']}（{dataset['split']}，"
+        f"sha256 {dataset['sha256'][:12]}…）設定雜湊 {report['config_hash'][:12]}…",
+        file=err,
+    )
+    print(
+        f"題數：{summary['questions']}，無答案題不計分 "
+        f"{len(summary['excluded_unanswerable'])} 題",
+        file=err,
+    )
+    for variant, data in summary["variants"].items():
+        print(f"[{variant}] n = {data['n']}", file=err)
+        for key, metric in data["metrics"].items():
+            parts = []
+            for t in report["config"]["thresholds"]:
+                recall = metric[threshold_key(t)]["recall"]
+                shown = "—" if recall is None else f"{recall:.3f}"
+                parts.append(f"門檻 {t}：{shown}")
+            print(f"  recall {key:<12} " + "  ".join(parts), file=err)
+
+
+def _load_callable(spec: str, option: str) -> Callable[..., Any]:
     module_name, _, attribute = spec.partition(":")
     if not module_name or not attribute:
-        raise _UsageError(f"--text-layers 的格式是「模組:函式」：{spec!r}")
+        raise _UsageError(f"{option} 的格式是「模組:函式」：{spec!r}")
     try:
-        provider = getattr(importlib.import_module(module_name), attribute)
+        target = getattr(importlib.import_module(module_name), attribute)
     except (ImportError, AttributeError) as error:
-        raise _UsageError(f"載入 --text-layers {spec!r} 失敗：{error}") from error
-    if not callable(provider):
-        raise _UsageError(f"--text-layers {spec!r} 不是可呼叫的函式")
-    return provider
+        raise _UsageError(f"載入 {option} {spec!r} 失敗：{error}") from error
+    if not callable(target):
+        raise _UsageError(f"{option} {spec!r} 不是可呼叫的函式")
+    return target
+
+
+def _load_provider(spec: str) -> TextLayerProvider:
+    return _load_callable(spec, "--text-layers")
 
 
 def _print_report(path: Path, report: Report) -> None:

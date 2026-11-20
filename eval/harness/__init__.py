@@ -1,8 +1,9 @@
-"""評測框架：評測集的格式定義、loader 與 validator。
+"""評測框架：評測集的格式定義、loader、validator，以及範圍覆蓋的檢索評分。
 
 用法見同目錄的 README.md；格式依 docs/adr/0001-eval-dataset-format.md。
 """
 
+from .evaluate import EvalConfig, Retriever, SanityError, evaluate, sanity_check
 from .issues import Issue
 from .loader import DatasetError, load_dataset
 from .schema import (
@@ -18,12 +19,39 @@ from .schema import (
     Quota,
     Source,
 )
+from .scoring import (
+    THRESHOLDS,
+    Cutoff,
+    Required,
+    ResultError,
+    Retrieved,
+    Span,
+    parse_results,
+    score_cutoff,
+)
+from .stats import PairedComparison, exact_mcnemar, paired_compare
 from .textlayer import PageSpan, TextLayer, TextLayerProvider, span_check, text_sha256
 from .validator import Report, TypeCount, count_by_type, validate_file, validate_raw
 
 __all__ = [
     "QUOTAS",
     "SCHEMA_VERSION",
+    "THRESHOLDS",
+    "Cutoff",
+    "EvalConfig",
+    "PairedComparison",
+    "Required",
+    "ResultError",
+    "Retrieved",
+    "Retriever",
+    "SanityError",
+    "Span",
+    "evaluate",
+    "exact_mcnemar",
+    "paired_compare",
+    "parse_results",
+    "sanity_check",
+    "score_cutoff",
     "Dataset",
     "DatasetError",
     "DatasetMeta",
