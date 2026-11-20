@@ -3,6 +3,7 @@
 用法見同目錄的 README.md；格式依 docs/adr/0001-eval-dataset-format.md。
 """
 
+from .answer import AnswerConfig, AnswerError, run_answers
 from .evaluate import EvalConfig, Retriever, SanityError, evaluate, sanity_check
 from .issues import Issue
 from .loader import DatasetError, load_dataset
@@ -37,6 +38,8 @@ __all__ = [
     "QUOTAS",
     "SCHEMA_VERSION",
     "THRESHOLDS",
+    "AnswerConfig",
+    "AnswerError",
     "Cutoff",
     "EvalConfig",
     "PairedComparison",
@@ -50,6 +53,7 @@ __all__ = [
     "exact_mcnemar",
     "paired_compare",
     "parse_results",
+    "run_answers",
     "sanity_check",
     "score_cutoff",
     "Dataset",

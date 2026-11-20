@@ -4,6 +4,7 @@
     uv run python -m eval.harness score <評測集檔案> --retriever 模組:函式
     uv run python -m eval.harness sanity <評測集檔案> --retriever 模組:函式 --text-layers 模組:函式
     uv run python -m eval.harness compare <A.json> <B.json> --k 5
+    uv run python -m eval.harness answer <評測集檔案> --adapter ollama
 
 用法與結束碼見 README.md。
 """
@@ -17,6 +18,16 @@ from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Any
 
+from rules_lawyer.generation import create_generator
+
+from .answer import (
+    DEFAULT_ANSWER_VARIANTS,
+    DEFAULT_STATUSES,
+    AnswerConfig,
+    AnswerError,
+    default_out_name,
+    run_answers,
+)
 from .evaluate import (
     DEFAULT_KS,
     DEFAULT_TOKEN_BUDGETS,
@@ -31,6 +42,7 @@ from .evaluate import (
     sanity_check,
 )
 from .loader import DatasetError, load_dataset
+from .schema import STATUSES
 from .scoring import Cutoff, ResultError, threshold_key
 from .stats import paired_compare
 from .textlayer import TextLayerProvider
@@ -39,6 +51,12 @@ from .validator import Report, count_by_type, validate_file
 EXIT_OK = 0
 EXIT_INVALID = 1
 EXIT_USAGE = 2
+
+# answer 的預設：輸出目錄（模型輸出不進版控）與固定的取樣參數
+ANSWER_OUT_DIR = Path("data/answers")
+DEFAULT_ADAPTER = "ollama"
+DEFAULT_TEMPERATURE = 0.0
+DEFAULT_SEED = 0
 
 
 class _UsageError(Exception):
@@ -157,12 +175,63 @@ def main(argv: Sequence[str] | None = None) -> int:
         help="門檻；預設 1.0（完全覆蓋）",
     )
 
+    answer = commands.add_parser(
+        "answer",
+        help="不檢索直接作答（v0 baseline），輸出逐題回答 JSON",
+        description="用評測集的題目呼叫生成器，不附任何參考文字，輸出逐題的回答、"
+        "model ID、參數、評測集版本、延遲與 token 數（JSON）。"
+        "temperature 與 seed 一律固定並記進輸出。",
+    )
+    answer.add_argument("path", type=Path, help="評測集檔案（TOML）")
+    answer.add_argument(
+        "--generator-config",
+        type=Path,
+        metavar="JSON檔",
+        help="生成器設定（格式見 rules_lawyer.generation.registry）；"
+        "指令列的 --adapter、--model、--temperature、--seed 會覆蓋檔案裡的值",
+    )
+    answer.add_argument(
+        "--adapter", help=f"adapter 名稱（fake、ollama）；預設 {DEFAULT_ADAPTER}"
+    )
+    answer.add_argument("--model", help="模型名稱；沒給就用 adapter 的預設")
+    answer.add_argument(
+        "--temperature",
+        type=float,
+        help=f"取樣溫度；預設 {DEFAULT_TEMPERATURE}",
+    )
+    answer.add_argument("--seed", type=int, help=f"亂數種子；預設 {DEFAULT_SEED}")
+    answer.add_argument(
+        "--split",
+        choices=("dev", "test"),
+        default="dev",
+        help="要跑的 split；預設 dev。test 必須明確指定（ADR-0001 第 6 節）",
+    )
+    answer.add_argument(
+        "--variant",
+        action="append",
+        choices=sorted(VARIANTS),
+        help=f"查詢版本，可重複；預設 {' '.join(DEFAULT_ANSWER_VARIANTS)}",
+    )
+    answer.add_argument(
+        "--status",
+        action="append",
+        choices=STATUSES,
+        help=f"要跑的題目狀態，可重複；預設 {' '.join(DEFAULT_STATUSES)}",
+    )
+    answer.add_argument(
+        "--out",
+        type=Path,
+        help=f"輸出檔案；沒給就寫到 {ANSWER_OUT_DIR}/ 底下，檔名含設定雜湊。"
+        "輸出含模型的回答，要放在 data/ 底下（不進版控）",
+    )
+
     args = parser.parse_args(argv)
     handler: Callable[[argparse.Namespace], int] = {
         "validate": _run_validate,
         "score": _run_score,
         "sanity": _run_sanity,
         "compare": _run_compare,
+        "answer": _run_answer,
     }[args.command]
     return handler(args)
 
@@ -330,6 +399,96 @@ def _run_compare(args: argparse.Namespace) -> int:
     }
     _write_json(output, None)
     return EXIT_OK
+
+
+def _generator_config(args: argparse.Namespace) -> dict[str, Any]:
+    """組出生成器設定：檔案 < 指令列；temperature 與 seed 一定會有明確的值。"""
+    config: dict[str, Any] = {}
+    if args.generator_config:
+        try:
+            config = json.loads(args.generator_config.read_text(encoding="utf-8"))
+        except json.JSONDecodeError as error:
+            raise _UsageError(
+                f"{args.generator_config} 不是合法的 JSON：{error}"
+            ) from error
+        if not isinstance(config, dict):
+            raise _UsageError(f"{args.generator_config} 要是 JSON 物件")
+    for key in ("adapter", "model", "temperature", "seed"):
+        value = getattr(args, key)
+        if value is not None:
+            config[key] = value
+    config.setdefault("adapter", DEFAULT_ADAPTER)
+    config.setdefault("temperature", DEFAULT_TEMPERATURE)
+    config.setdefault("seed", DEFAULT_SEED)
+    return config
+
+
+def _run_answer(args: argparse.Namespace) -> int:
+    try:
+        dataset = load_dataset(args.path)
+        generator = create_generator(_generator_config(args))
+        config = AnswerConfig(
+            split=args.split,
+            variants=tuple(dict.fromkeys(args.variant or DEFAULT_ANSWER_VARIANTS)),
+            statuses=tuple(dict.fromkeys(args.status or DEFAULT_STATUSES)),
+        )
+        if args.split == "test":
+            print(
+                "注意：這次跑的是 test split。依 ADR-0001 第 6 節，請把這次執行記進實驗紀錄。",
+                file=sys.stderr,
+            )
+        report = run_answers(dataset, generator, config)
+    except (_UsageError, OSError, DatasetError, AnswerError, ValueError) as error:
+        print(f"無法作答：{error}", file=sys.stderr)
+        return EXIT_USAGE
+
+    out = args.out or ANSWER_OUT_DIR / default_out_name(report)
+    _write_json(report, out)
+    _print_answer_summary(report)
+    return EXIT_INVALID if report["summary"]["errors"] else EXIT_OK
+
+
+def _print_answer_summary(report: dict[str, Any]) -> None:
+    dataset = report["dataset"]
+    summary = report["summary"]
+    sampling = report["sampling"]
+    err = sys.stderr
+    print(
+        f"評測集：{dataset['name']} {dataset['version']}（{dataset['split']}，"
+        f"sha256 {dataset['sha256'][:12]}…）設定雜湊 {report['config_hash'][:12]}…",
+        file=err,
+    )
+    print(
+        f"系統：{report['system']}，model {report['model']}，"
+        f"temperature {sampling['temperature']}，seed {sampling['seed']}",
+        file=err,
+    )
+    print(
+        f"題數：{summary['questions']}，回答 {summary['answers']}，"
+        f"失敗 {summary['errors']}，略過 {len(summary['skipped'])}，"
+        f"到達生成上限 {summary['truncated']}",
+        file=err,
+    )
+    if summary["questions"] == 0:
+        print(
+            "沒有符合條件的題目：預設只跑 ready 的題目，"
+            "要跑 draft 的題目請加 --status draft。",
+            file=err,
+        )
+    latency = summary["latency_s"]
+    if latency["mean"] is not None:
+        print(
+            f"延遲（秒）：平均 {latency['mean']:.2f}，中位數 {latency['median']:.2f}，"
+            f"最大 {latency['max']:.2f}；token：prompt {summary['prompt_tokens']}，"
+            f"completion {summary['completion_tokens']}",
+            file=err,
+        )
+    for result in report["results"]:
+        if result["error"] is not None:
+            print(
+                f"失敗 {result['id']}（{result['variant']}）：{result['error']}",
+                file=err,
+            )
 
 
 def _read_report(path: Path) -> dict[str, Any]:

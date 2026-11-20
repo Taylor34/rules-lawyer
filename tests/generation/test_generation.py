@@ -94,7 +94,7 @@ def test_fake_satisfies_protocol_and_describe_is_json():
     assert desc == {
         "adapter": "fake",
         "model": "fake-x",
-        "params": {},
+        "params": {"temperature": 0.0, "seed": 0},
         "prompt_version": PROMPT_VERSION,
     }
     json.dumps(desc)
