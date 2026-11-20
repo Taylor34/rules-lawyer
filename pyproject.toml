@@ -6,6 +6,8 @@ requires-python = ">=3.14,<3.15"
 dependencies = [
   # 文字層解析器，版本固定，理由見 docs/adr/0001-eval-dataset-format.md
   "pymupdf==2.1",
+  # retrieval 的向量運算（T27 起）。模型本身（FlagEmbedding、torch）不放進依賴，只在本機用 uv run --with 安裝
+  "numpy>=2.5",
 ]
 
 [dependency-groups]
@@ -31,6 +33,9 @@ addopts = ["--import-mode=importlib"]
 # 評測框架放在 eval/harness/，不在 src/ 的套件內；把 repo 根目錄加進 sys.path，
 # 測試才能 import eval.harness（指令列用 python -m 時，目前目錄本來就在 sys.path）。
 pythonpath = ["."]
+# model：需要 FlagEmbedding 與 GPU 的模型整合測試，只在本機跑（CI 沒裝 FlagEmbedding，會自動 skip）。
+# 本機：uv run --with FlagEmbedding==1.4.2 --with torch==2.15.0 pytest -m model
+markers = ["model: 需要模型與 GPU 的整合測試，只在本機跑"]
 
 [tool.ruff]
 target-version = "py314"
