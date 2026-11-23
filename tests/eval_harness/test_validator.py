@@ -320,9 +320,9 @@ def test_full_dataset_matches_quota() -> None:
         report = validate_raw(raw, require_full_quota=require_full_quota)
         assert report.issues == ()
     counts = count_by_type(report.dataset)
-    assert sum(count.total for count in counts) == 60
-    assert sum(count.dev for count in counts) == 40
-    assert sum(count.test for count in counts) == 20
+    assert sum(count.total for count in counts) == 48
+    assert sum(count.dev for count in counts) == 32
+    assert sum(count.test for count in counts) == 16
 
 
 def test_partial_dataset_passes_unless_full_quota_is_required() -> None:
@@ -338,24 +338,24 @@ def test_partial_dataset_passes_unless_full_quota_is_required() -> None:
 
 def test_exceeding_quota_is_reported() -> None:
     raw = load_raw()
-    raw["questions"] = make_questions({"terminology": 10})  # 配額 9（dev 6、test 3）
+    raw["questions"] = make_questions({"terminology": 7})  # 配額 6（dev 4、test 2）
     report = validate_raw(raw)
     assert codes(report) == ["quota-exceeded", "quota-exceeded"]
     messages = [issue.message for issue in report.issues]
-    assert "總數 10 題，超過配額 9 題" in messages[0]
-    assert "dev 7 題，超過配額 6 題" in messages[1]
+    assert "總數 7 題，超過配額 6 題" in messages[0]
+    assert "dev 5 題，超過配額 4 題" in messages[1]
 
 
 def test_retired_question_does_not_count_toward_quota() -> None:
     raw = load_raw()
-    raw["questions"] = make_questions({"terminology": 10})
-    raw["questions"][9].update(status="retired", retired_reason="假的退役原因")
+    raw["questions"] = make_questions({"terminology": 7})
+    raw["questions"][6].update(status="retired", retired_reason="假的退役原因")
     report = validate_raw(raw)
     assert report.issues == ()
     (terminology,) = [
         c for c in count_by_type(report.dataset) if c.type == "terminology"
     ]
-    assert (terminology.total, terminology.dev, terminology.test) == (9, 6, 3)
+    assert (terminology.total, terminology.dev, terminology.test) == (6, 4, 2)
 
 
 def test_count_by_type_of_example() -> None:

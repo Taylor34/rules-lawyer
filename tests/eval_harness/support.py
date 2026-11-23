@@ -15,11 +15,11 @@ EXAMPLE = Path(__file__).resolve().parent / "fixtures" / "example.toml"
 
 # ADR-0001 第 5 節的配額，測試自己寫一份，不從受測程式取值
 QUOTA_TOTALS = {
-    "terminology": 9,
-    "version": 12,
-    "interaction": 12,
+    "terminology": 6,
+    "version": 9,
+    "interaction": 9,
     "table": 9,
-    "multi_span": 12,
+    "multi_span": 9,
     "unanswerable": 6,
 }
 _EVIDENCE_COUNT = {

@@ -41,20 +41,21 @@ SPLIT_PATTERN = ("dev", "dev", "test")
 
 @dataclass(frozen=True, slots=True)
 class Quota:
-    """一個類型在 60 題時的配額。"""
+    """一個類型的配額（總數與 dev、test 各幾題）。"""
 
     total: int
     dev: int
     test: int
 
 
-# ADR-0001 第 5 節。配額變動時（例如縮為 48 題）要先修訂 ADR，再改這張表。
+# ADR-0001 第 5 節：48 題的配額（2026-11-23 從 60 題縮減，數字是暫定的）。
+# 配額變動時（例如調整分配、補到 60 題）要先修訂 ADR，再改這張表。
 QUOTAS: Mapping[str, Quota] = {
-    "terminology": Quota(total=9, dev=6, test=3),
-    "version": Quota(total=12, dev=8, test=4),
-    "interaction": Quota(total=12, dev=8, test=4),
+    "terminology": Quota(total=6, dev=4, test=2),
+    "version": Quota(total=9, dev=6, test=3),
+    "interaction": Quota(total=9, dev=6, test=3),
     "table": Quota(total=9, dev=6, test=3),
-    "multi_span": Quota(total=12, dev=8, test=4),
+    "multi_span": Quota(total=9, dev=6, test=3),
     "unanswerable": Quota(total=6, dev=4, test=2),
 }
 

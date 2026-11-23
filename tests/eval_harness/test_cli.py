@@ -28,7 +28,7 @@ def test_valid_dataset_without_text_layers(capsys) -> None:
     out = capsys.readouterr().out
     assert "評測集：example 0.1.0（schema 1）" in out
     assert "題數：8（draft 2、ready 5、retired 1）" in out
-    assert "version       總數 2/12  dev 1/8  test 1/4" in out
+    assert "version       總數 2/9  dev 1/6  test 1/3" in out
     assert "未對照文字層檢查" in out
     assert "結果：通過（0 個錯誤、0 個警告）" in out
 
