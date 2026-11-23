@@ -85,9 +85,9 @@ def test_iter_positions_covers_every_kind_of_position() -> None:
 
 def test_quota_table_matches_adr() -> None:
     assert {name: quota.total for name, quota in QUOTAS.items()} == QUOTA_TOTALS
-    assert sum(quota.total for quota in QUOTAS.values()) == 60
-    assert sum(quota.dev for quota in QUOTAS.values()) == 40
-    assert sum(quota.test for quota in QUOTAS.values()) == 20
+    assert sum(quota.total for quota in QUOTAS.values()) == 48
+    assert sum(quota.dev for quota in QUOTAS.values()) == 32
+    assert sum(quota.test for quota in QUOTAS.values()) == 16
     assert all(quota.dev == 2 * quota.test for quota in QUOTAS.values())
 
 
