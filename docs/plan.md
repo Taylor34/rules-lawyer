@@ -90,7 +90,7 @@ FAIL 時任務會退回 To Do。若仍指派給 bot，handler 會接手改掉人
 | 2 | 派工標記與行為數據 | 派工 = 指派給 Taylor_bot 且在 To Do；類型用 tag；行為數據見 2.3 |
 | 3 | 生成用 LLM | **先 C 跑通、再 B 加強驗證**：本機 7–8B 先跑通整個流程。C3 通過 gate（見 4.3）後，v0 才加跑雲端閉卷，agent 對照組也用雲端模型。上雲端前先在 Console 設支出上限 |
 | 4 | 評測集規模 | 等速標註：D2 8 題、D4 24 題、D6 40 題、D8 60 題（dev 40／test 20），兩週後加 15–20 題多跳。**split 在出題當下依類型分層指定**，test 題不進任何調參，在 T43 之前不跑 |
-| 5 | 手做比例 | 中強度。「人與 agent 各寫一次」**待決，C2 前決定** |
+| 5 | 手做比例 | 中強度。「人與 agent 各寫一次」**不做**：進度落後，依 4.4 刪減順序第 1 項砍掉 T23（2026-11-23 決定） |
 | 6 | Asana 上傳粒度 | D1–6 的任務完整建立；D7–10 先建粗粒度任務，C3 時細化；check 建成 milestone |
 | 7 | 執行環境 | 全部放在 WSL：repo 放在 WSL 的檔案系統內（不放 `/mnt/c/`）；人與 pipeline 各用一份 clone |
 | 8 | bot 的 git 身分 | bot 有自己的 GitHub 帳號 Spark-of-Taylor（rules-lawyer 的 write collaborator），pipeline 專用。pipeline 那份 clone 設 repo 層級的 `user.name`／`user.email`（該帳號的 noreply email），push 與 PR 都用 bot 帳號。token 用 classic token（`repo`、`workflow`），因為 fine-grained token 不支援 collaborator 的 repo（2026-11-11 修訂） |
@@ -138,7 +138,7 @@ FAIL 時任務會退回 To Do。若仍指派給 bot，handler 會接手改掉人
   - 簡單的 PR（T02、T03、T05）審閱紀錄只填失敗分類。
   - cosine notebook 併入 T16。
   - query rewriting 移到兩週後。
-- 如果 C2 決定不做「各寫一次」，可再省約 2 小時。
+- 已決定不做「各寫一次」，省約 2 小時（2026-11-23）。
 
 ### 4.2 Milestone check
 
@@ -165,7 +165,7 @@ FAIL 時任務會退回 To Do。若仍指派給 bot，handler 會接手改掉人
 
 | 順序 | 刪減項目 | 省下的人工時 | 失去什麼 |
 |---|---|---|---|
-| 1 | 「各寫一次」對照（C2 決定） | 約 2h | 少一筆人與 agent 的對照 |
+| 1 | 「各寫一次」對照（**已刪減**，2026-11-23） | 約 2h | 少一筆人與 agent 的對照 |
 | 2 | 故障注入改為口述設計 | 約 2h | verifier 攔截率沒有實測數據 |
 | 3 | ADR-0002 拿掉 sparse，只比 dense 與 BM25 | 約 0.5h | 少一個比較對象 |
 | 4 | agent 對照組只跑 dev 10 題 | 約 1.5h | agent 組的樣本更少 |
@@ -274,18 +274,27 @@ FAIL 時任務會退回 To Do。若仍指派給 bot，handler 會接手改掉人
 
 | # | 類型 | 任務 | 前置 | 到期 | 工時 | 驗收條件 |
 |---|---|---|---|---|---|---|
-| T21 | ✋ | notebook：手寫 BM25 | — | 11/17 | 2h | 由人選定正式版要用的 library（例如 `bm25s`）、BM25 變體與斷詞方式；手寫版在小例子上與該 library 的分數和排序一致；golden 用 library 的輸出加上手算例子，存到 `tests/golden/`；能解釋 `k1`、`b` 的影響 |
-| T22 | 🧠 | 切塊實驗設計與預測 | T11、T15 | 11/17 | 1h | 兩種策略、控制變因、以固定 token 預算 recall 為主要指標；預測先 commit |
-| T23 | ✋ | 切塊器 A（人版，**待決**） | T22 | 11/17 | 1.5h | 在另一份 clone 的本機分支完成，T24 驗證通過前不看它的 PR；保留一組兩邊都沒看過的測試；記錄花費時間 |
+| T21 | ✋ | notebook：手寫 BM25（縮小範圍） | — | 11/17 | 0.75h | 見下方 T21 說明 |
+| T22 | 🧠 | 切塊實驗設計與預測 | T11、T15 | 11/17 | 0.75h | 兩種策略、控制變因、以固定 token 預算 recall 為主要指標；定義 T24、T25 的測試；預測先 commit。候選清單可由 agent 先草擬在 `temp/t22/`，選擇、預測與測試定義由人決定 |
+| T23 | — | ~~切塊器 A（人版）~~ **不做**（2026-11-23） | — | — | 0h | 「各寫一次」已刪減，見第 3 節決策 #5 |
 | T24 | 🤖 | 切塊器 A（agent 版） | T22 | 11/17 | 0.5h | 通過 T22 定義的測試 |
 | T25 | 🤖 | 切塊器 B | T22 | 11/17 | 0.5h | 通過 T22 定義的測試 |
 | T26 | 🤖 | BM25 檢索模組（包裝 T21 選定的 library） | T02、T21 | 11/17 | 0.5h | 在 T21 的 golden 上結果一致 |
 | T27 | 🤖 | embedding 模組（bge-m3 的 dense 與 sparse 輸出） | T16 | 11/17 | 0.5h | 純數學測試在 CI 跑；模型整合測試在本機跑，容差 1e-3 且排序一致；設 `max_length` 上限 |
 | T28 | 🤖 | pgvector 索引與向量檢索 | T03、T24、T25、T27 | 11/18 | 0.5h | pgvector 精確搜尋的 top-k 與 T16 的 numpy golden 一致 |
 | T29 | 🤖 | 簡易生成：top-k 組成 prompt，另加「直接給正確段落」的對照組 | T15、T17 | 11/18 | 0.5h | 用假 adapter 的測試通過；輸出可重跑 |
-| T30 | 🔍 | 跑 v1／v2 實驗（dev），寫 ADR-0002、ADR-0003 | T24–T29 | 11/18 | 3h | ADR-0002 比較 dense、sparse、BM25；ADR-0003 以固定 token 預算 recall 比較切塊；含配對比較；若做了「各寫一次」，在 ADR-0003 附對照 |
+| T30 | 🔍 | 跑 v1／v2 實驗（dev），寫 ADR-0002、ADR-0003 | T24–T29 | 11/18 | 3h | ADR-0002 比較 dense、sparse、BM25；ADR-0003 以固定 token 預算 recall 比較切塊；含配對比較 |
 | T31 | 🧠 | 標註到 40 題 | T19 | 11/18 | 4h | 通過 validator |
 | C3 | 🧠 | Milestone check #3（1 週 demo 驗收） | — | 11/18 | 1h | 依 4.2 記錄；判定 C→B gate（4.3）；細化 D7–10 的任務 |
+
+**T21 說明**（2026-11-23 縮小範圍：不寫完整的手寫實作，改用 2.1 第 1 點允許的手算例子）
+- 由人決定：
+  - 正式版的 library（例如 `bm25s`）與 BM25 變體。
+  - 斷詞方式，**包含跨語言的處理**：評測題目全是 `zh-TW`、語料是英文，BM25 只比得到題目裡夾帶的英文術語（見 ADR-0001 第 7 節）。要選一種做法，例如翻譯查詢、補 `question_en`，或接受 BM25 只當弱對照組，並寫下理由。
+- 手算 2–3 個小例子，分數與排序和該 library 一致。
+- golden 用 library 的輸出加上這些手算例子，存到 `tests/golden/`。
+- 能解釋 `k1`、`b` 的影響。
+- notebook 草稿與 library 輸出的 golden 可以先由 agent 產在 `temp/t21/`，前提是 library 與參數已由人定好；人審閱後自己提交，因為 bot 不能 commit `notebooks/`、`tests/golden/`。
 
 ### D7–10（11/19–11/24，粗粒度，C3 時細化）
 
@@ -361,4 +370,5 @@ T44 的故障範例：修改測試讓它通過、把 golden 輸出寫死、修�
 | 驗收條件 | 任務卡模板加上分支規則、verifier 必須實際執行、`gh pr checks`、禁止事項；T04 改為可單元測試的檢查腳本；T27（embedding）分 CI 與本機測試 |
 | 手寫定位 | 手寫用來理解、正式版包裝 library；golden 改用 library 輸出加手算例子（2026-11-11） |
 | 環境現況 | 決策 #8 改為 bot 有自己的 GitHub 帳號；T00 拿掉 Mac 金鑰 SSH（保留手動密碼登入），改為 Windows 插電不睡眠；GPU 更正為 RTX 3060 12GB（見 CLAUDE.md）（2026-11-11） |
+| 範圍調整 | 進度落後：「各寫一次」不做，T23 刪減；T21 縮為選型（含跨語言斷詞）加手算例子，工時 2h → 0.75h；T22 允許 agent 先草擬候選清單，工時 1h → 0.75h；C2 卡片目前無法編輯，這項決定先記在這裡與 T21–T23 的 Asana 評論（2026-11-23） |
 | 其他 | 技術選型由人決定；人寫的程式依 2.4 驗收；GPU 規則；語料外洩防護；任務表加工時欄；1 週 demo 正式日期改為 D6 |
