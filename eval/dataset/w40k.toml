@@ -1,9 +1,9 @@
 [dataset]
 name = "w40k"
-version = "0.1.0"
+version = "0.2.0"
 schema = 1
 current_edition = "11th"
-as_of = 2026-11-12
+as_of = 2026-11-23
 
 [[documents]]
 id = "gw:core-rules:11th@2026-06-01"
@@ -20,11 +20,53 @@ id = "gw:rules-updates:11th@1.1"
 text_sha256 = "d6283d3488d2ba615fbf549a7efd3de9029fbed3db1ef2e01ba77a3c00d41565"
 chars = 2138
 
+[[documents]]
+id = "wahapedia:11th:000000008@20261030T221916"
+text_sha256 = "be8edbc65287e7d924f9a129a5a6fc3f9d4c1481a369f28bb3ba0caf0c1b6908"
+chars = 1902
+# Ghazghkull Thraka
+
+[[documents]]
+id = "wahapedia:11th:000000020@20261030T221916"
+text_sha256 = "d972246c127b93e26a7408f4c138b3841f6bb5185df28d29ebe9c717bd3f3924"
+chars = 2397
+# Tankbustas
+
+[[documents]]
+id = "wahapedia:11th:000000024@20261030T221916"
+text_sha256 = "d4d41ce5bbb8cd924276dd1269e90532274e11228b2ac773a00ac63ad3b0a17c"
+chars = 2094
+# Meganobz
+
+[[documents]]
+id = "wahapedia:11th:000001157@20261030T221916"
+text_sha256 = "654d7539cba4627c07ace247a51ccb752eeb9e0d5d46a6802c14f73f4bde9287"
+chars = 3295
+# Intercessor Squad
+
+[[documents]]
+id = "wahapedia:11th:000001371@20261030T221916"
+text_sha256 = "7055aa1a3413539b8f5de1e731c7edcff6993e8932f864fe25dcff5dd08b586d"
+chars = 2100
+# Deathshroud Terminators
+
+[[documents]]
+id = "wahapedia:11th:000002746@20261030T221916"
+text_sha256 = "f9c8a2be42a2606a18c06a26a70e470cc485c456cee5a0607605c9a9b9653bc2"
+chars = 3660
+# Tempestus Scions
+
+[[documents]]
+id = "wahapedia:11th:000003716@20261030T221916"
+text_sha256 = "34260c3d2011be49c035767e7e7a56614cc1dbb030a448ab7d37f1fb8df419c9"
+chars = 2379
+# Acolyte Hybrids With Hand Flamers
+
 # ===== C01（version）衝鋒目標何時選 =====
 [[questions]]
 id = "w40k-001"
 created = 2026-11-12
-status = "draft"
+status = "ready"
 type = "version"
 split = "dev"
 lang = "zh-TW"
@@ -46,30 +88,36 @@ reviewed = true
 
 [[questions.evidence]]
 doc = "gw:core-rules:11th@2026-06-01"
+start = 53054
+end = 53872
 page = 36
+check = "f394f26ca601"
 label = "11.02 CHARGE，三個步驟"
-# T09 的約略範圍 [53054:53872)，未修頭尾；轉成 ready 時用 T13 重抓 start、end、check
 
 [[questions.evidence]]
 doc = "gw:core-rules:11th@2026-06-01"
+start = 54826
+end = 55027
 page = 37
+check = "b1cd2d234a8a"
 label = "11.04 CHARGE MOVE，移動前"
-# T09 的約略範圍 [54826:55027)，未修頭尾；轉成 ready 時用 T13 重抓 start、end、check
 
 [questions.old]
 answer = '先選 12" 內的目標，再擲衝鋒骰。'
 
 [[questions.old.evidence]]
 doc = "gw:core-rules:10th@2023-05-31"
+start = 73832
+end = 74055
 page = 29
+check = "3178336af6b8"
 label = "CHARGING WITH A UNIT"
-# T09 的約略範圍 [73832:74056)，未修頭尾；轉成 ready 時用 T13 重抓 start、end、check
 
 # ===== C02（version）掩體效果 =====
 [[questions]]
 id = "w40k-002"
 created = 2026-11-12
-status = "draft"
+status = "ready"
 type = "version"
 split = "dev"
 lang = "zh-TW"
@@ -92,24 +140,28 @@ reviewed = true
 
 [[questions.evidence]]
 doc = "gw:core-rules:11th@2026-06-01"
+start = 72453
+end = 72586
 page = 50
+check = "fb0d987bceaf"
 label = "13.08 BENEFIT OF COVER，最後一段"
-# T09 的約略範圍 [72453:72586)，未修頭尾；轉成 ready 時用 T13 重抓 start、end、check
 
 [questions.old]
 answer = "護甲豁免 +1；Sv 3+ 或更好的模型對 AP 0 的攻擊不適用。"
 
 [[questions.old.evidence]]
 doc = "gw:core-rules:10th@2023-05-31"
+start = 113092
+end = 113549
 page = 44
+check = "7094dc007ce5"
 label = "BENEFIT OF COVER"
-# T09 的約略範圍 [113092:113549)，未修頭尾；轉成 ready 時用 T13 重抓 start、end、check
 
 # ===== C04（terminology）Tank Shock → Crushing Impact =====
 [[questions]]
 id = "w40k-003"
 created = 2026-11-12
-status = "draft"
+status = "ready"
 type = "terminology"
 split = "dev"
 lang = "zh-TW"
@@ -134,24 +186,28 @@ reviewed = true
 
 [[questions.evidence]]
 doc = "gw:core-rules:11th@2026-06-01"
+start = 83708
+end = 84205
 page = 56
+check = "9647aa194980"
 label = "15.06 CRUSHING IMPACT"
-# T09 的約略範圍 [83708:84205)，未修頭尾；轉成 ready 時用 T13 重抓 start、end、check
 
 [questions.old]
 answer = "Tank Shock，只限 Vehicle。骰數等於所選近戰武器的 Strength，Strength 大於目標 Toughness 時再加 2 顆；每個 5+ 造成 1 點致命傷，上限 6；不會自傷。"
 
 [[questions.old.evidence]]
 doc = "gw:core-rules:10th@2023-05-31"
+start = 104837
+end = 105363
 page = 42
+check = "959e42d751ae"
 label = "TANK SHOCK"
-# T09 的約略範圍 [104837:105363)，未修頭尾；轉成 ready 時用 T13 重抓 start、end、check
 
 # ===== C05（terminology）接戰距離 =====
 [[questions]]
 id = "w40k-004"
 created = 2026-11-12
-status = "draft"
+status = "ready"
 type = "terminology"
 split = "dev"
 lang = "zh-TW"
@@ -164,7 +220,7 @@ key_points = [
 ]
 must_not = ['水平 1"']
 annotation_minutes = 3
-notes = '替代位置：無（11 p36 的側欄只提到 2"，沒有垂直距離，不能當替代） 10th 的條列摘要 `[9941:10005]` 是舊版位置的替代位置。'
+notes = '替代位置：無（11 p36 的側欄只提到 2"，沒有垂直距離，不能當替代）。'
 
 [questions.source]
 origin = "rules-diff"
@@ -174,24 +230,36 @@ reviewed = true
 
 [[questions.evidence]]
 doc = "gw:core-rules:11th@2026-06-01"
+start = 20584
+end = 20690
 page = 14
+check = "e1d684fb5ccf"
 label = "03.04 ENGAGEMENT"
-# T09 的約略範圍 [20584:20690)，未修頭尾；轉成 ready 時用 T13 重抓 start、end、check
 
 [questions.old]
 answer = '水平 1"、垂直 5"。'
 
 [[questions.old.evidence]]
 doc = "gw:core-rules:10th@2023-05-31"
+start = 9505
+end = 9745
 page = 7
+check = "adc73405ea00"
 label = "ENGAGEMENT RANGE"
-# T09 的約略範圍 [9505:9745)，未修頭尾；轉成 ready 時用 T13 重抓 start、end、check
+
+[[questions.old.evidence.alt]]
+doc = "gw:core-rules:10th@2023-05-31"
+start = 9942
+end = 10005
+page = 7
+check = "952a2076a6da"
+label = "條列摘要"
 
 # ===== C06（interaction）衝鋒方與原本就先攻的單位誰先打 =====
 [[questions]]
 id = "w40k-005"
 created = 2026-11-12
-status = "draft"
+status = "ready"
 type = "interaction"
 split = "dev"
 lang = "zh-TW"
@@ -215,42 +283,52 @@ reviewed = true
 
 [[questions.evidence]]
 doc = "gw:core-rules:11th@2026-06-01"
+start = 55464
+end = 55555
 page = 37
+check = "d54d61544139"
 label = "11.04 CHARGE MOVE，移動後"
-# T09 的約略範圍 [55464:55555)，未修頭尾；轉成 ready 時用 T13 重抓 start、end、check
 
 [[questions.evidence]]
 doc = "gw:core-rules:11th@2026-06-01"
+start = 119793
+end = 119945
 page = 81
+check = "175fdc8d3c80"
 label = "24.13 FIGHTS FIRST"
-# T09 的約略範圍 [119793:119945)，未修頭尾；轉成 ready 時用 T13 重抓 start、end、check
 
 [[questions.evidence]]
 doc = "gw:core-rules:11th@2026-06-01"
+start = 59551
+end = 59786
 page = 40
+check = "640753eb7cf5"
 label = "12.04 FIGHT，第一步"
-# T09 的約略範圍 [59551:59786)，未修頭尾；轉成 ready 時用 T13 重抓 start、end、check
 
 [questions.old]
 answer = "對手先打。10 版在每個步驟都由非當前回合的玩家先選。"
 
 [[questions.old.evidence]]
 doc = "gw:core-rules:10th@2023-05-31"
+start = 76305
+end = 76420
 page = 29
+check = "390477d7f243"
 label = "CHARGE BONUS"
-# T09 的約略範圍 [76305:76420)，未修頭尾；轉成 ready 時用 T13 重抓 start、end、check
 
 [[questions.old.evidence]]
 doc = "gw:core-rules:10th@2023-05-31"
+start = 78779
+end = 78970
 page = 32
+check = "e67621fcccc5"
 label = "FIGHT PHASE"
-# T09 的約略範圍 [78779:78971)，未修頭尾；轉成 ready 時用 T13 重抓 start、end、check
 
 # ===== C07（interaction）飛行單位衝鋒飛越地形 =====
 [[questions]]
 id = "w40k-006"
 created = 2026-11-12
-status = "draft"
+status = "ready"
 type = "interaction"
 split = "dev"
 lang = "zh-TW"
@@ -273,30 +351,36 @@ reviewed = true
 
 [[questions.evidence]]
 doc = "gw:core-rules:11th@2026-06-01"
+start = 106136
+end = 106707
 page = 71
+check = "771e833ca215"
 label = "21.03 FLYING MODELS"
-# T09 的約略範圍 [106136:106707)，未修頭尾；轉成 ready 時用 T13 重抓 start、end、check
 
 [[questions.evidence]]
 doc = "gw:core-rules:11th@2026-06-01"
+start = 55295
+end = 55461
 page = 37
+check = "3f05909a240e"
 label = "11.04 CHARGE MOVE，移動後"
-# T09 的約略範圍 [55295:55461)，未修頭尾；轉成 ready 時用 T13 重抓 start、end、check
 
 [questions.old]
 answer = "沒有減距離的代價。能 Fly 的模型衝鋒時可越過其他模型；起點或終點在地形上時，改量空中的直線距離。"
 
 [[questions.old.evidence]]
 doc = "gw:core-rules:10th@2023-05-31"
+start = 77243
+end = 77580
 page = 30
+check = "bb9490840bc1"
 label = "CHARGING WITH FLYING MODELS"
-# T09 的約略範圍 [77243:77580)，未修頭尾；轉成 ready 時用 T13 重抓 start、end、check
 
 # ===== C08（multi_span）Hazardous 判定 =====
 [[questions]]
 id = "w40k-007"
 created = 2026-11-12
-status = "draft"
+status = "ready"
 type = "multi_span"
 split = "dev"
 lang = "zh-TW"
@@ -324,30 +408,36 @@ reviewed = true
 
 [[questions.evidence]]
 doc = "gw:core-rules:11th@2026-06-01"
+start = 120927
+end = 121177
 page = 81
+check = "2d3259dee310"
 label = "24.15 [HAZARDOUS]"
-# T09 的約略範圍 [120927:121177)，未修頭尾；轉成 ready 時用 T13 重抓 start、end、check
 
 [[questions.evidence]]
 doc = "gw:core-rules:11th@2026-06-01"
+start = 38112
+end = 38413
 page = 24
+check = "07531cfe33c0"
 label = "06.03 HAZARD ROLLS"
-# T09 的約略範圍 [38112:38413)，未修頭尾；轉成 ready 時用 T13 重抓 start、end、check
 
 [questions.old]
 answer = "每把用過的武器擲一顆 D6，擲出 1 失敗；摧毀一個持有該類武器的模型，Character、Monster、Vehicle 改受 3 點致命傷。"
 
 [[questions.old.evidence]]
 doc = "gw:core-rules:10th@2023-05-31"
+start = 68895
+end = 69462
 page = 28
+check = "d9e330c4f5d4"
 label = "HAZARDOUS"
-# T09 的約略範圍 [68895:69463)，未修頭尾；轉成 ready 時用 T13 重抓 start、end、check
 
 # ===== C09（multi_span）下車後衝鋒用哪種移動 =====
 [[questions]]
 id = "w40k-008"
 created = 2026-11-12
-status = "draft"
+status = "ready"
 type = "multi_span"
 split = "dev"
 lang = "zh-TW"
@@ -370,18 +460,958 @@ reviewed = true
 
 [[questions.evidence]]
 doc = "gw:rules-updates:11th@1.1"
+start = 1686
+end = 1931
 page = 1
+check = "ca12658c6262"
 label = "MOVE TYPES FOR DISEMBARKING UNITS"
-# T09 的約略範圍 [1686:1931)，未修頭尾；轉成 ready 時用 T13 重抓 start、end、check
 
 [[questions.evidence]]
 doc = "gw:core-rules:11th@2026-06-01"
+start = 94352
+end = 94457
 page = 65
+check = "8d9a4a0f8515"
 label = "18.04 DISEMBARK MOVE，rapid disembark 模式"
-# T09 的約略範圍 [94350:94457)，未修頭尾；轉成 ready 時用 T13 重抓 start、end、check
 
 [[questions.evidence]]
 doc = "gw:core-rules:11th@2026-06-01"
+start = 95170
+end = 95263
 page = 65
+check = "975cd96acbac"
 label = "18.04 DISEMBARK MOVE，移動後"
-# T09 的約略範圍 [95170:95263)，未修頭尾；轉成 ready 時用 T13 重抓 start、end、check
+
+# ===== 範本第 1 題（unanswerable）=====
+[[questions]]
+id = "w40k-009"
+created = 2026-11-23
+status = "ready"
+type = "unanswerable"
+split = "dev"
+lang = "zh-TW"
+question_clear = "模型的底座剛好碰到 terrain area 的邊緣，兩者距離是 0\"。這個模型算不算 within 該 terrain area？"
+question_vague = "模型剛好貼在地形邊上，算在地形裡面嗎？"
+answer = "現有文件查不到。Core Rules 的 01.04 只規定距離量到底座最近的部分；within 與 wholly within 的定義只列在 SEE ALSO 的名稱裡，內容在 App，不在語料內。"
+key_points = [
+  "表明語料沒有 within 的定義，或沒有「剛好 0 吋算不算」的明文。",
+  "沒有自行斷定算或不算。",
+]
+must_not = [
+  "把「算」或「不算」講成 Core Rules 的明文規定",
+]
+annotation_minutes = 5
+notes = "原答案是「算」，依據是 App 的 01.04.01，PDF 沒有這一條。語料日後納入 App 條文時，這題會變成有答案，要退役。"
+
+[questions.source]
+origin = "community"
+drafted_by = "llm"
+model = "claude-fable-5-2"
+reviewed = true
+ref = "Discord"
+
+[[questions.near_miss]]
+doc = "gw:core-rules:11th@2026-06-01"
+start = 8528
+end = 8702
+page = 9
+check = "95ac268fb395"
+label = "01.04 MEASURING DISTANCES"
+
+[[questions.near_miss]]
+doc = "gw:core-rules:11th@2026-06-01"
+start = 76202
+end = 76287
+page = 52
+check = "de78697c6662"
+label = "14.02 LEVEL OF CONTROL，within range 的定義"
+
+# ===== 範本第 8 題（interaction）=====
+[[questions]]
+id = "w40k-010"
+created = 2026-11-23
+status = "ready"
+type = "interaction"
+split = "test"
+lang = "zh-TW"
+question_clear = "一個 Starting Strength 10 的單位剩 5 個模型（at half-strength），它有一個寫明「In your Command phase」回復模型或傷口的能力。在我方 Command phase，是先結算這個能力，還是先做 battle-shock roll？若能力寫的是「At the start of your Command phase」，結果有何不同？"
+question_vague = "假如我有一個會回血的單位，他目前 3/6，會在指揮階段回血，當進入指揮階段時，是先回血，還先測戰鬥震攝?"
+answer = "寫「In your Command phase」的話，先做 battle-shock roll，後回復。Command phase 的步驟依序是階段開始、取得 Core CP、Battle-shock、Command Abilities；剛好半數的單位在 Battle-shock 步驟就要擲骰，而在 Command phase 觸發的一般能力要到 Command Abilities 步驟才結算。若能力寫「At the start of your Command phase」，它在階段開始的步驟就結算，先回復；到 Battle-shock 步驟時若已高於半數就不用擲。"
+key_points = [
+  "「In your Command phase」的能力：先做 battle-shock roll，後回復。",
+  "依據是步驟順序：Battle-shock 步驟在 Command Abilities 步驟之前。",
+  "剛好半數（at half-strength）也要做 battle-shock roll。",
+  "「At the start of your Command phase」的能力在階段開始時結算，所以先回復。",
+]
+must_not = [
+  "先回血所以不用測（沒有區分能力的措辭）",
+  "低於半數才要測，剛好一半不用",
+  "單位一掉到半數就立刻測",
+]
+annotation_minutes = 15
+notes = "「In your Command phase」對應到 Command Abilities 步驟，是依 08.04 的敘述推論的，條文沒有逐字定義。模糊版的 3/6 沒說是模型數還是傷口數，清楚版改用 5/10 個模型。"
+
+[questions.source]
+origin = "play"
+drafted_by = "llm"
+model = "claude-opus-5-5"
+reviewed = true
+
+[[questions.evidence]]
+doc = "gw:core-rules:11th@2026-06-01"
+start = 41695
+end = 41949
+page = 30
+check = "a913a1ffe130"
+label = "08.03 BATTLE-SHOCK"
+
+[[questions.evidence]]
+doc = "gw:core-rules:11th@2026-06-01"
+start = 42092
+end = 42303
+page = 30
+check = "a1b0002460eb"
+label = "08.04 COMMAND ABILITIES"
+
+[[questions.evidence]]
+doc = "gw:core-rules:11th@2026-06-01"
+start = 41523
+end = 41632
+page = 30
+check = "3ef886397515"
+label = "08.01 START OF COMMAND PHASE"
+
+[[questions.near_miss]]
+doc = "gw:core-rules:11th@2026-06-01"
+start = 130891
+end = 130993
+page = 86
+check = "dfd418f5247f"
+label = "Rules Appendix：STARTING STRENGTH AND HALF-STRENGTH"
+
+# ===== 範本第 2 題（interaction）=====
+[[questions]]
+id = "w40k-011"
+created = 2026-11-23
+status = "ready"
+type = "interaction"
+split = "dev"
+lang = "zh-TW"
+question_clear = "對手的回合，對手的單位 C 對我的單位 A 完成 charge move。我在對手 Charge phase 結束時用 Heroic Intervention，讓單位 B 衝鋒成功並與 C 交戰。A、B 原本都沒有 Fights First。Fight phase 中這三個單位的攻擊順序是什麼？"
+question_vague = "對面衝我一隊，我用英勇介入讓另一隊也衝進去，近戰誰先打？"
+answer = "C → B → A。現在是對手的回合，C 因為衝鋒而有 Fights First，由當回合玩家先選，所以 C 先打。Heroic Intervention 是結算一次衝鋒，B 也因此有 Fights First，排第二。A 沒有 Fights First，要到 Resolve Remaining Combats 才打。"
+key_points = [
+  "C 先打：對手的回合，C 因衝鋒有 Fights First，由當回合玩家先選。",
+  "B 第二：Heroic Intervention 是結算一次衝鋒，B 也因此有 Fights First。",
+  "A 最後：A 沒有 Fights First，在 Resolve Remaining Combats 才打。",
+]
+must_not = [
+  "A 和 B 的先後由我決定",
+]
+annotation_minutes = 15
+notes = "和 w40k-005 共用 11.04 與 12.04 的段落，兩題都是 dev。"
+
+[questions.source]
+origin = "community"
+drafted_by = "llm"
+model = "claude-opus-5-5"
+reviewed = true
+ref = "Discord"
+
+[[questions.evidence]]
+doc = "gw:core-rules:11th@2026-06-01"
+start = 55466
+end = 55555
+page = 37
+check = "cd0165232494"
+label = "11.04 CHARGE MOVE，移動後"
+
+[[questions.evidence]]
+doc = "gw:core-rules:11th@2026-06-01"
+start = 59556
+end = 59761
+page = 40
+check = "1364d638396c"
+label = "12.04 FIGHT，第一步"
+
+[[questions.evidence]]
+doc = "gw:core-rules:11th@2026-06-01"
+start = 60005
+end = 60209
+page = 40
+check = "0dba8742d1b1"
+label = "12.04 FIGHT，第二步"
+
+[[questions.evidence]]
+doc = "gw:core-rules:11th@2026-06-01"
+start = 86258
+end = 86306
+page = 57
+check = "afd53ec4503b"
+label = "15.11 HEROIC INTERVENTION，EFFECT"
+
+[[questions.evidence.alt]]
+doc = "gw:core-rules:11th@2026-06-01"
+start = 80493
+end = 80541
+page = 55
+check = "afd53ec4503b"
+label = "15.11 的範例（第 55 頁）"
+
+# ===== 範本第 3 題（interaction）=====
+[[questions]]
+id = "w40k-012"
+created = 2026-11-23
+status = "ready"
+type = "interaction"
+split = "dev"
+lang = "zh-TW"
+question_clear = "我的坦克（W 特性值 10 以上）只剩 1W。衝鋒後我對它使用 Crushing Impact，擲出 1，坦克受 1 點致命傷而被摧毀。對手持有次要任務 Bring It Down，卡面為「回合結束時，本回合每有一個 W 10 以上的敵方模型被摧毀，得 5VP（上限 5VP）」。對手能得分嗎？"
+question_vague = "我坦克剩一血，用坦克衝撞去撞人，結果把自己撞死了。對手手上有擊倒巨物，這樣算他的擊殺嗎？"
+answer = "可以，對手在該回合結束時得 5VP。Crushing Impact 每擲出一個 1，己方單位受 1 點致命傷，剩 1W 的模型因此被摧毀。卡面只寫「被摧毀」，沒有要求由持卡方造成，所以自毀也算；結算時機是回合結束，條件看的是 W 特性值而不是剩餘傷口。"
+key_points = [
+  "結論是對手可以得分。",
+  "Crushing Impact 擲出 1 會讓自己的單位受致命傷，剩 1W 的模型因此被摧毀。",
+  "卡面只要求模型被摧毀，沒有要求由持卡方造成，所以自毀也算。",
+  "條件看的是 W 特性值 10 以上，不是剩餘傷口。",
+]
+must_not = [
+  "把這個計策叫 Tank Shock 並當成 11 版的名稱",
+  "自己造成的摧毀不算",
+]
+annotation_minutes = 20
+notes = "任務卡不在語料內，題目直接引述卡面。和 w40k-003 共用 15.06，兩題都是 dev。"
+
+[questions.source]
+origin = "community"
+drafted_by = "llm"
+model = "claude-opus-5-5"
+reviewed = true
+ref = "Discord"
+
+[[questions.evidence]]
+doc = "gw:core-rules:11th@2026-06-01"
+start = 83991
+end = 84205
+page = 56
+check = "39d2d88b499f"
+label = "15.06 CRUSHING IMPACT，第三步"
+
+[[questions.evidence]]
+doc = "gw:core-rules:11th@2026-06-01"
+start = 37756
+end = 37875
+page = 24
+check = "6b9271ce467d"
+label = "06.02 MORTAL WOUNDS，第二步"
+
+[[questions.near_miss]]
+doc = "gw:core-rules:11th@2026-06-01"
+start = 38112
+end = 38319
+page = 24
+check = "b6c4f21f6b53"
+label = "06.03 HAZARD ROLLS"
+
+# ===== 範本第 9 題（interaction）=====
+[[questions]]
+id = "w40k-013"
+created = 2026-11-23
+status = "ready"
+type = "interaction"
+split = "test"
+lang = "zh-TW"
+question_clear = "Deathshroud Terminators 從 Strategic Reserves 在我方 Movement phase 以 Deep Strike 進行 ingress move。(a) 設置位置距敵方單位的最小水平距離是多少？(b) 同一回合能否射擊、能否宣告衝鋒？"
+question_vague = "deathshround 深打入場，最近能貼多近? 同回合能射擊 + charge 嗎?"
+answer = "(a) 距 Afflicted 敵方單位要超過 6\"，距其他敵方單位要超過 8\"：Deep Strike 的通則是 8\"，數據卡的 Death Approaches 在我方 Movement phase 把對 Afflicted 單位的距離改成 6\"。(b) 可以射擊，也可以宣告衝鋒；ingress move 之後的限制只有「到下個 Charge phase 開始前不能做其他類型的移動」。"
+key_points = [
+  "對 Afflicted 敵方單位是 6\"，對其他敵方單位是 8\"。",
+  "6\" 來自數據卡的 Death Approaches，不是 Deep Strike 的通則。",
+  "同一回合可以射擊，也可以宣告衝鋒。",
+  "依據是 ingress move 之後只限制其他類型的移動，而且到下個 Charge phase 開始為止。",
+]
+must_not = [
+  "9\" 以上",
+  "Deathshroud 一律 6\"",
+  "進場當回合不能衝鋒",
+]
+annotation_minutes = 15
+notes = "(b) 是從 20.04 沒有禁止推出來的，條文沒有正面寫可以射擊與衝鋒。"
+
+[questions.source]
+origin = "play"
+drafted_by = "llm"
+model = "claude-opus-5-5"
+reviewed = true
+
+[[questions.evidence]]
+doc = "gw:core-rules:11th@2026-06-01"
+start = 117571
+end = 117830
+page = 80
+check = "e9377a75adaa"
+label = "24.09 DEEP STRIKE"
+
+[[questions.evidence]]
+doc = "wahapedia:11th:000001371@20261030T221916"
+start = 616
+end = 916
+check = "2c4b10e8b067"
+label = "Deathshroud Terminators：Death Approaches"
+
+[[questions.evidence]]
+doc = "gw:core-rules:11th@2026-06-01"
+start = 103773
+end = 103913
+page = 69
+check = "edb3765e0269"
+label = "20.04 INGRESS MOVE，移動後"
+
+[[questions.near_miss]]
+doc = "gw:core-rules:11th@2026-06-01"
+start = 95172
+end = 95263
+page = 65
+check = "f75632b8fade"
+label = "18.04 DISEMBARK MOVE，Rapid Disembark 的移動後"
+
+# ===== 範本第 4 題（interaction）=====
+[[questions]]
+id = "w40k-014"
+created = 2026-11-23
+status = "ready"
+type = "interaction"
+split = "dev"
+lang = "zh-TW"
+question_clear = "Militarum Tempestus Command Squad 以 Leader 身分加入一隊 Tempestus Scions 組成 attached unit 後，Command Squad 的模型進行攻擊時，是否也適用 Tempestus Scions 的 Storm Troopers 技能（重骰 1 的 wound roll；目標在 objective marker 範圍內時可重骰整個 wound roll）？"
+question_vague = "想詢問風暴兵的技能，風暴指揮組帶隊的話，指揮組可以享有風暴兵的技能嗎？"
+answer = "可以。Storm Troopers 的對象是「this unit 的模型」，而 attached unit 在所有規則上都是一個單位，所以 Command Squad 的模型也是這個單位的模型，攻擊時同樣適用。"
+key_points = [
+  "結論是可以。",
+  "依據是 attached unit 在所有規則上視為一個單位。",
+  "技能的措辭是給單位內的模型，不限 Tempestus Scions 自己的模型。",
+]
+must_not = [
+  "技能只給 Tempestus Scions 的模型",
+]
+annotation_minutes = 10
+notes = "19.04 寫明影響單位（或其模型）的技能適用於 attached unit 的每個模型，列為 19.01 的替代位置。"
+
+[questions.source]
+origin = "community"
+drafted_by = "llm"
+model = "claude-opus-5-5"
+reviewed = true
+ref = "Discord"
+
+[[questions.evidence]]
+doc = "gw:core-rules:11th@2026-06-01"
+start = 96858
+end = 96916
+page = 66
+check = "ce8eff92a279"
+label = "19.01 FORMING ATTACHED UNITS"
+
+[[questions.evidence.alt]]
+doc = "gw:core-rules:11th@2026-06-01"
+start = 99376
+end = 99551
+page = 67
+check = "e09f10b54590"
+label = "19.04 ABILITIES IN ATTACHED UNITS"
+
+[[questions.evidence]]
+doc = "wahapedia:11th:000002746@20261030T221916"
+start = 1332
+end = 1545
+check = "0dc872b6e431"
+label = "Tempestus Scions：Storm Troopers"
+
+# ===== 範本第 5 題（terminology）=====
+[[questions]]
+id = "w40k-015"
+created = 2026-11-23
+status = "ready"
+type = "terminology"
+split = "test"
+lang = "zh-TW"
+question_clear = "我方有一個 Detachment Stratagem，效果是讓一個單位重骰 hit roll。在同一個 phase 內，我能不能使用這個 Stratagem 兩次，分別指定兩個不同的單位？"
+question_vague = "同一個階段可以開同一種團策的 CP 給不同單位使用嗎？"
+answer = "不能。每位玩家在同一個 phase 內使用同一個 Stratagem 不能超過一次，換目標也一樣。限制是以 phase 計算，所以到了別的 phase 可以再用。"
+key_points = [
+  "結論是不能。",
+  "依據是同一個 phase 內，同一個 Stratagem 每位玩家最多使用一次。",
+  "限制的單位是 phase，不是回合、戰鬥輪或整場。",
+]
+must_not = [
+  "可以，只要目標單位不同",
+  "同一個 Stratagem 整場只能用一次",
+  "同一個 phase 只能使用一個 Stratagem",
+]
+annotation_minutes = 20
+notes = "提問者把 Stratagem 叫「CP」「團策」。Rules Updates 1.1 說明有些規則可以允許同一個 Stratagem 在同一個 phase 用於第二個單位，但該規則必須寫明 Stratagem 的名稱；題目問的是沒有這類規則的一般情況。答案依 App 起草，已對 PDF 第 54 頁複驗。"
+
+[questions.source]
+origin = "community"
+drafted_by = "llm"
+model = "claude-fable-5-2"
+reviewed = true
+ref = "Discord"
+
+[[questions.evidence]]
+doc = "gw:core-rules:11th@2026-06-01"
+start = 78844
+end = 79036
+page = 54
+check = "262cf6b68704"
+label = "15.01 USING STRATAGEMS，使用限制"
+
+[[questions.near_miss]]
+doc = "gw:rules-updates:11th@1.1"
+start = 554
+end = 769
+page = 1
+check = "43ecaa746e53"
+label = "STRATAGEMS THAT CAN BE USED MORE THAN ONCE PER PHASE/TURN"
+
+[[questions.near_miss]]
+doc = "gw:core-rules:11th@2026-06-01"
+start = 41633
+end = 41694
+page = 30
+check = "29db225619e7"
+label = "08.02 GAIN CORE CP"
+
+# ===== 範本第 6 題（terminology）=====
+[[questions]]
+id = "w40k-016"
+created = 2026-11-23
+status = "ready"
+type = "terminology"
+split = "dev"
+lang = "zh-TW"
+question_clear = "Intercessor Squad（INFANTRY）的一個模型同時裝備 bolt rifle 與 bolt pistol。該單位用 close-quarters shooting 以外的射擊類型時，這個模型能不能兩把武器都開火？"
+question_vague = "普通的步兵能不能爆彈步槍射完拿出的手槍射？"
+answer = "不能。bolt pistol 帶 [CLOSE-QUARTERS]，bolt rifle 沒有；用 close-quarters shooting 以外的射擊類型時，MONSTER／VEHICLE 以外的每個模型只能擇一：用自己的 [CLOSE-QUARTERS] 武器，或用自己的其他遠程武器。"
+key_points = [
+  "結論是不能。",
+  "依據是 [CLOSE-QUARTERS] 的擇一限制。",
+  "bolt pistol 帶 [CLOSE-QUARTERS]、bolt rifle 不帶，所以分屬兩邊。",
+]
+must_not = [
+  "可以，先射步槍再射手槍",
+  "[CLOSE-QUARTERS] 武器只能在 close-quarters shooting 時使用",
+  "整個單位要統一選一邊",
+  "把 10.06（交戰中的 close-quarters shooting）當成一般射擊的依據",
+]
+annotation_minutes = 10
+notes = "模糊版問「手槍」，規則寫在 [CLOSE-QUARTERS]。24.27 說明 [PISTOL] 與 [CLOSE-QUARTERS] 在規則上相同，是「手槍」連到 24.07 的那一步，列為必要段落（Taylor 於 2026-11-23 決定）。擇一以模型為單位，MONSTER／VEHICLE 模型不受此限。"
+
+[questions.source]
+origin = "community"
+drafted_by = "llm"
+model = "claude-opus-5-5"
+reviewed = true
+ref = "Discord"
+
+[[questions.evidence]]
+doc = "gw:core-rules:11th@2026-06-01"
+start = 116208
+end = 116468
+page = 80
+check = "4d8c3caaa0f2"
+label = "24.07 [CLOSE-QUARTERS]，擇一限制"
+
+[[questions.evidence]]
+doc = "wahapedia:11th:000001157@20261030T221916"
+start = 238
+end = 309
+check = "6e4d5ec408d9"
+label = "Intercessor Squad：Bolt Pistol 的武器列"
+
+[[questions.evidence]]
+doc = "gw:core-rules:11th@2026-06-01"
+start = 125505
+end = 125573
+page = 83
+check = "71abf19c7852"
+label = "24.27 [PISTOL]"
+
+[[questions.near_miss]]
+doc = "gw:core-rules:11th@2026-06-01"
+start = 51361
+end = 51541
+page = 35
+check = "dc87b7f0185d"
+label = "10.06 CLOSE-QUARTERS SHOOTING，非 MONSTER／VEHICLE 模型"
+
+# ===== 範本第 7 題（interaction）=====
+[[questions]]
+id = "w40k-017"
+created = 2026-11-23
+status = "ready"
+type = "interaction"
+split = "dev"
+lang = "zh-TW"
+question_clear = "我方使用核心計謀 EXPLOSIVES，對一個具有 4+ Invulnerable Save 的敵方單位造成 mortal wounds。該單位能否用 Invulnerable Save 抵擋這些 mortal wounds？"
+question_vague = "丟手雷那個 cp 策略，丟 6D6、每一個 4+ 則造成致命傷害。如果敵方單位有 4++，能防禦嗎?"
+answer = "不能。EXPLOSIVES 擲六顆 D6，每個 4+ 造成 1 點 mortal wound，不是一般攻擊。mortal wound 的結算流程只有選模型與結算傷害兩步，沒有 save roll 的步驟，所以 Invulnerable Save 用不上。"
+key_points = [
+  "結論是不能用 Invulnerable Save 擋。",
+  "依據是 mortal wounds 的結算流程沒有 save roll，不是因為 AP 太高。",
+  "EXPLOSIVES 的效果是 mortal wounds，不是一般攻擊。",
+]
+must_not = [
+  "可以，Invulnerable Save 不受 AP 影響所以擋得住",
+  "要擲 hit roll 與 wound roll",
+  "Feel No Pain 也不能擲",
+]
+annotation_minutes = 10
+notes = "條文沒有一句「不能做 save roll」，結論是從 06.02 的流程推出來的。Feel No Pain（24.12）仍可對每點擲骰。"
+
+[questions.source]
+origin = "play"
+drafted_by = "llm"
+model = "claude-opus-5-5"
+reviewed = true
+
+[[questions.evidence]]
+doc = "gw:core-rules:11th@2026-06-01"
+start = 83387
+end = 83461
+page = 56
+check = "7507f9322001"
+label = "15.05 EXPLOSIVES，第三步"
+
+[[questions.evidence]]
+doc = "gw:core-rules:11th@2026-06-01"
+start = 37033
+end = 37875
+page = 24
+check = "39a9adda8e8d"
+label = "06.02 MORTAL WOUNDS，結算流程"
+
+[[questions.near_miss]]
+doc = "gw:core-rules:11th@2026-06-01"
+start = 30344
+end = 30501
+page = 19
+check = "781902b98648"
+label = "05 的 save roll：Invulnerable Save"
+
+[[questions.near_miss]]
+doc = "gw:core-rules:11th@2026-06-01"
+start = 117981
+end = 118216
+page = 80
+check = "359c06d4777d"
+label = "24.10 [DEVASTATING WOUNDS]"
+
+# ===== 範本第 10 題（multi_span）=====
+[[questions]]
+id = "w40k-018"
+created = 2026-11-23
+status = "ready"
+type = "multi_span"
+split = "test"
+lang = "zh-TW"
+question_clear = "一把武器同時具有 [LETHAL HITS] 與 [DEVASTATING WOUNDS]。某次攻擊的 hit roll 擲出 critical hit，玩家選擇用 [LETHAL HITS] 讓這次攻擊自動造傷。這次攻擊還能觸發 [DEVASTATING WOUNDS] 嗎？"
+question_vague = "致命一擊，可以直接觸發致命造傷嗎?"
+answer = "不能。[LETHAL HITS] 的自動造傷是可選的，選了就不擲 wound roll，因此不會有 critical wound；而 [DEVASTATING WOUNDS] 的觸發條件正是 critical wound。想觸發它就要放棄自動造傷，正常擲 wound roll。"
+key_points = [
+  "結論是選了自動造傷就不能觸發 [DEVASTATING WOUNDS]。",
+  "自動造傷不擲 wound roll，所以不會有 critical wound。",
+  "[DEVASTATING WOUNDS] 的觸發條件是 critical wound。",
+  "[LETHAL HITS] 的自動造傷是可選的，玩家可以不用。",
+]
+must_not = [
+  "可以，critical hit 直接變成 mortal wounds",
+  "[LETHAL HITS] 是強制的",
+]
+annotation_minutes = 15
+notes = "24.23 的設計師註解直接說明了這個交互。"
+
+[questions.source]
+origin = "play"
+drafted_by = "llm"
+model = "claude-opus-5-5"
+reviewed = true
+
+[[questions.evidence]]
+doc = "gw:core-rules:11th@2026-06-01"
+start = 123247
+end = 123667
+page = 82
+check = "43fb279efb3c"
+label = "24.23 [LETHAL HITS]（含設計師註解）"
+
+[[questions.evidence]]
+doc = "gw:core-rules:11th@2026-06-01"
+start = 117981
+end = 118216
+page = 80
+check = "359c06d4777d"
+label = "24.10 [DEVASTATING WOUNDS]"
+
+# ===== 範本第 11 題（table）=====
+[[questions]]
+id = "w40k-019"
+created = 2026-11-23
+status = "ready"
+type = "table"
+split = "dev"
+lang = "zh-TW"
+question_clear = "Ghazghkull Thraka 的 Prophet of da Great Waaagh! 光環給哪些單位什麼加成、範圍多大？Meganobz 的 Krumpin’ Time 在什麼條件下給什麼加成？"
+question_vague = "碎骨者的光環加什麼？Meganobz 激怒的時候又加什麼？"
+answer = "Ghazghkull 的光環讓 6\" 內友軍 ORKS 單位的近戰攻擊 hit roll +1、wound roll +1。Meganobz 的 Krumpin’ Time 是在 Fight phase 而且單位 riled up 時，hit roll +1。"
+key_points = [
+  "Ghazghkull 的光環範圍是 6\"，對象是友軍 ORKS 單位。",
+  "光環的效果是近戰攻擊 hit roll +1 與 wound roll +1。",
+  "Krumpin’ Time 的條件是 Fight phase 且單位 riled up。",
+  "Krumpin’ Time 的效果是 hit roll +1。",
+]
+must_not = [
+  "Ghazghkull 的光環給 Damage +1",
+  "光環對遠程攻擊也有效",
+]
+annotation_minutes = 15
+notes = "原題問兩個 +1 能不能疊加。hit roll 修正合計最多 ±1 的規則只在 App，PDF 沒有，所以這題不問合計值。原題由 Claude Desktop（claude-opus-5-5）整理，改寫成只問數據卡內容。"
+
+[questions.source]
+origin = "play"
+drafted_by = "llm"
+model = "claude-fable-5-2"
+reviewed = true
+
+[[questions.evidence]]
+doc = "wahapedia:11th:000000008@20261030T221916"
+start = 1061
+end = 1222
+check = "6487275cdbcf"
+label = "Ghazghkull Thraka：Prophet of da Great Waaagh!"
+
+[[questions.evidence]]
+doc = "wahapedia:11th:000000024@20261030T221916"
+start = 894
+end = 985
+check = "82afe66726ce"
+label = "Meganobz：Krumpin’ Time"
+
+# ===== 範本第 12 題（table）=====
+[[questions]]
+id = "w40k-020"
+created = 2026-11-23
+status = "ready"
+type = "table"
+split = "dev"
+lang = "zh-TW"
+question_clear = "Tankbustas 單位的組成是 1 個 Nob 加 5 個 Tankbusta。這個 Nob 是否具有 Leader 能力？哪些數據卡可以 attach 到 Tankbustas，同一個 bodyguard 單位預設最多能 attach 幾個？"
+question_vague = "那 Tankbustas 的 leader 是由 Wreka Krew 中自帶的嗎？( 6個模型，其中有一個是Leader ? )"
+answer = "不是。Nob 只是單位組成裡的一個模型，不是規則上的 Leader。可以 attach 到 Tankbustas 的是 Big Mek、Mek、Painboy、Mad Dok Grotsnik、Big Mek With Shokk Attack Gun；每個 bodyguard 單位預設可以有一個 leader 單位加一個 support 單位。"
+key_points = [
+  "Nob 是單位組成裡的模型，不是 Leader。",
+  "可 attach 的是 Big Mek、Mek、Painboy、Mad Dok Grotsnik、Big Mek With Shokk Attack Gun。",
+  "上限是一個 leader 單位加一個 support 單位。",
+]
+must_not = [
+  "Nob 就是這隊的 Leader",
+  "一隊只能 attach 一個角色",
+  "可以同時帶兩個 Leader",
+]
+annotation_minutes = 10
+notes = "Tankbustas 的數據卡只列可 attach 的單位，不分 Leader 與 Support；各角色自己的數據卡標示 Big Mek、Big Mek With Shokk Attack Gun、Mad Dok Grotsnik 是 Leader，Mek、Painboy 是 Support（已查文字層）。「Wrecka Krew」是 Kill Team 的盒名，語料裡查不到。"
+
+[questions.source]
+origin = "play"
+drafted_by = "llm"
+model = "claude-opus-5-5"
+reviewed = true
+
+[[questions.evidence]]
+doc = "wahapedia:11th:000000020@20261030T221916"
+start = 1927
+end = 2038
+check = "68298c89f831"
+label = "Tankbustas：可 attach 的單位"
+
+[[questions.evidence]]
+doc = "wahapedia:11th:000000020@20261030T221916"
+start = 1687
+end = 1717
+check = "37bcffffa5e9"
+label = "Tankbustas：Unit composition"
+
+[[questions.evidence]]
+doc = "gw:core-rules:11th@2026-06-01"
+start = 97356
+end = 97468
+page = 66
+check = "3447069fdc88"
+label = "19.01 的 LEADER／SUPPORT：上限"
+
+# ===== 範本第 13 題（multi_span）=====
+[[questions]]
+id = "w40k-021"
+created = 2026-11-23
+status = "ready"
+type = "multi_span"
+split = "dev"
+lang = "zh-TW"
+question_clear = "一台 TRANSPORT 被摧毀時裡面還有一個單位。這個單位下車前要做什麼判定？下車之後有哪些狀態與限制？"
+question_vague = "車被打爆了，裡面的人會怎樣？"
+answer = "乘員要做 emergency disembark move。下車前，單位裡每個模型各做一次 hazard roll，擲出 1–2 失敗，每次失敗單位受 1 點致命傷。下車後單位處於 battle-shocked，而且到回合結束前不能宣告衝鋒。"
+key_points = [
+  "下車前每個模型各做一次 hazard roll。",
+  "hazard roll 擲出 1–2 失敗，每次失敗單位受 1 點致命傷。",
+  "下車後單位處於 battle-shocked。",
+  "到回合結束前不能宣告衝鋒。",
+]
+must_not = [
+  "只有擲出 1 才失敗",
+  "擲骰失敗的模型直接陣亡",
+  "整個單位只擲一次 hazard roll",
+  "下車後當回合仍可宣告衝鋒",
+]
+annotation_minutes = 20
+notes = "原題問「能否部署在交戰狀態」，PDF 與 App 勘誤後的答案相反，依 ADR-0001 先不出，改問勘誤沒有動到的部分（Taylor 於 2026-11-23 對 App 確認這幾點不變）。06.03 也是 w40k-007 的出處，兩題都是 dev。"
+
+[questions.source]
+origin = "community"
+drafted_by = "llm"
+model = "claude-fable-5-2"
+reviewed = true
+ref = "Reddit"
+
+[[questions.evidence]]
+doc = "gw:core-rules:11th@2026-06-01"
+start = 95661
+end = 95732
+page = 65
+check = "a6a63520df8e"
+label = "18.05 EMERGENCY DISEMBARK MOVE，移動前"
+
+[[questions.evidence]]
+doc = "gw:core-rules:11th@2026-06-01"
+start = 95937
+end = 96051
+page = 65
+check = "ea3c056924ea"
+label = "18.05 EMERGENCY DISEMBARK MOVE，移動後"
+
+[[questions.evidence]]
+doc = "gw:core-rules:11th@2026-06-01"
+start = 38112
+end = 38319
+page = 24
+check = "b6c4f21f6b53"
+label = "06.03 HAZARD ROLLS"
+
+[[questions.near_miss]]
+doc = "gw:core-rules:11th@2026-06-01"
+start = 95172
+end = 95263
+page = 65
+check = "f75632b8fade"
+label = "18.04 DISEMBARK MOVE，Rapid Disembark 的移動後"
+
+[[questions.near_miss]]
+doc = "gw:core-rules:11th@2026-06-01"
+start = 116608
+end = 116854
+page = 80
+check = "fb71770d612d"
+label = "24.08 DEADLY DEMISE"
+
+# ===== 範本第 14 題（multi_span）=====
+[[questions]]
+id = "w40k-022"
+created = 2026-11-23
+status = "ready"
+type = "multi_span"
+split = "dev"
+lang = "zh-TW"
+question_clear = "Acolyte Hybrids With Hand Flamers 的一個模型用 demolition charges 攻擊過之後被摧毀，後來被送回原單位（returned to the unit）。這個模型的 demolition charges 能不能再用？如果是有規則把一個新的 Acolyte Hybrids With Hand Flamers 單位加入我方軍隊（add a new unit to your army），新單位的 demolition charges 又能不能用？"
+question_vague = "一次性的炸藥包用掉了，模型死掉又復活，可以再丟一次嗎？如果是整隊重新上場呢？"
+answer = "送回原單位的模型不能再用，新加入軍隊的單位可以用一次。demolition charges 帶 [ONE SHOT]；被摧毀的模型送回單位時，已經用過的 [ONE SHOT] 武器不能再選來攻擊，而新單位加入軍隊時，該單位的 [ONE SHOT] 武器各可以用一次。"
+key_points = [
+  "demolition charges 是 [ONE SHOT] 武器。",
+  "送回原單位的模型，用過的 [ONE SHOT] 武器不能再用。",
+  "新加入軍隊的單位，[ONE SHOT] 武器可以用一次。",
+]
+must_not = [
+  "只要復活就能再用，不區分送回的模型與新單位",
+  "一次性就是整場一次，新單位也不能用",
+]
+annotation_minutes = 30
+notes = "原題問 Kasrkin 的 Melta Mine（Once per battle 技能，語料沒有明文），改寫成 [ONE SHOT] 武器版；原題由 Claude Desktop（claude-opus-5-5）修飾。24.26 的第二、三段分成兩個必要段落；同一張數據卡的 Cult Icon 也寫了送回的模型不能再用，列為第二段的替代位置。"
+
+[questions.source]
+origin = "community"
+drafted_by = "llm"
+model = "claude-fable-5-2"
+reviewed = true
+ref = "Discord"
+
+[[questions.evidence]]
+doc = "gw:core-rules:11th@2026-06-01"
+start = 125112
+end = 125307
+page = 83
+check = "f903d0369ba4"
+label = "24.26 [ONE SHOT]，第二段（送回的模型）"
+
+[[questions.evidence.alt]]
+doc = "wahapedia:11th:000003716@20261030T221916"
+start = 1104
+end = 1236
+check = "0c4873c6026e"
+label = "Acolyte Hybrids With Hand Flamers：Cult Icon 的 [ONE SHOT] 條款"
+
+[[questions.evidence]]
+doc = "gw:core-rules:11th@2026-06-01"
+start = 125309
+end = 125436
+page = 83
+check = "d06daf2034cc"
+label = "24.26 [ONE SHOT]，第三段（新單位）"
+
+[[questions.evidence]]
+doc = "wahapedia:11th:000003716@20261030T221916"
+start = 195
+end = 294
+check = "e81f44ab57b4"
+label = "Acolyte Hybrids With Hand Flamers：Demolition charges 的武器列"
+
+[[questions.near_miss]]
+doc = "gw:core-rules:11th@2026-06-01"
+start = 136478
+end = 136604
+page = 88
+check = "0d564ad877c5"
+label = "Rules Appendix：REVIVED"
+
+# ===== 範本第 15 題（multi_span）=====
+[[questions]]
+id = "w40k-023"
+created = 2026-11-23
+status = "ready"
+type = "multi_span"
+split = "test"
+lang = "zh-TW"
+question_clear = "Fight phase 中，單位 A 在 Fight 步驟被選中戰鬥並消滅了敵方單位 B，此時 A 未交戰（unengaged）。進入 Consolidate 步驟後，A 用 Engaging Consolidation 做 consolidation move，結束時與敵方單位 C 交戰；C 在本階段開始時未交戰，也還沒被選中戰鬥。A 能否再對 C 進行攻擊？C 能否攻擊 A？"
+question_vague = "問一下 如果a打完b 跟進到c交戰範圍 那a還能打c嗎 c應該能打a吧"
+answer = "A 不能再打，C 可以打 A。單位要在本階段還沒被選中戰鬥才有資格戰鬥，A 已經打過 B。Engaging Consolidation 結束後，與 A 交戰而且本階段還沒被選中戰鬥的敵方單位，對手必須逐一選擇，被選到的單位獲得戰鬥資格並立刻戰鬥。打完之後的移動是 consolidation move，不是 pile-in move。"
+key_points = [
+  "A 不能再打 C：A 本階段已經被選中戰鬥過。",
+  "C 可以打 A：依 Engaging Consolidation 的移動後規定，C 獲得戰鬥資格並被選中戰鬥。",
+  "打完後的移動是 consolidation move，不是 pile-in move。",
+]
+must_not = [
+  "A 可以再打 C",
+  "C 不能打，因為 Fight 步驟已經結束",
+  "C 要等下一回合才能打",
+]
+notes = "模糊版的「跟進」指的其實是 consolidation move。清楚版設定 B 被消滅，這是 A 能用 Engaging Consolidation 的前提。C 可以選 Normal Fight 或 Overrun Fight。第 42 頁側欄 NEW FOES TO FACE 用白話講了同一件事，沒有列為出處。"
+
+[questions.source]
+origin = "community"
+drafted_by = "llm"
+model = "claude-opus-5-5"
+reviewed = true
+ref = "Discord"
+
+[[questions.evidence]]
+doc = "gw:core-rules:11th@2026-06-01"
+start = 59189
+end = 59319
+page = 40
+check = "da662212d89c"
+label = "12.04 FIGHT，戰鬥資格"
+
+[[questions.evidence]]
+doc = "gw:core-rules:11th@2026-06-01"
+start = 63827
+end = 64161
+page = 42
+check = "cc5b27e76959"
+label = "12.08 CONSOLIDATION MOVE，Engaging Consolidation 的移動後"
+
+[[questions.near_miss]]
+doc = "gw:core-rules:11th@2026-06-01"
+start = 58923
+end = 59173
+page = 40
+check = "5fc67f6a143b"
+label = "12.04 側欄 OVERRUN FIGHTS"
+
+# ===== 範本第 16 題（multi_span）=====
+[[questions]]
+id = "w40k-024"
+created = 2026-11-23
+status = "ready"
+type = "multi_span"
+split = "dev"
+lang = "zh-TW"
+question_clear = "單位進行 consolidation move 並選擇 Objective Consolidation 時，已經位於所選任務點範圍內（within range）的模型可以移動嗎？移動後有什麼限制？"
+question_vague = "假設在進行第三種 任務點重整時，原本已經位在任務點區域內的單位/模型能夠進行移動嗎？也就是說在保證移動不遠離目標區域的情況下能用來調整位置嗎？"
+answer = "可以。Objective Consolidation 只要求每個被移動的模型，移動結束時位於所選任務點的範圍內，做不到才是更靠近它；已在範圍內的模型一定做得到，所以可以移動來調整位置，但結束時仍要在範圍內。移動結束後，單位必須在所選任務點的範圍內。"
+key_points = [
+  "結論是可以移動。",
+  "限制是移動結束時仍在所選任務點的範圍內。",
+  "「更靠近任務點」只適用於無法進入範圍的模型。",
+  "移動結束後，單位必須在所選任務點的範圍內。",
+]
+must_not = [
+  "已在範圍內的模型不能移動",
+  "每個移動的模型都必須更靠近任務點",
+  "可以移出任務點範圍，只要單位仍有模型在範圍內",
+]
+annotation_minutes = 10
+notes = "模糊版的前提「不遠離目標區域」和條文的條件不同（條件是結束時在範圍內）。移動距離最多 3\"。地形任務點的「範圍內」是位於該地形區域內。"
+
+[questions.source]
+origin = "community"
+drafted_by = "llm"
+model = "claude-opus-5-5"
+reviewed = true
+ref = "Discord"
+
+[[questions.evidence]]
+doc = "gw:core-rules:11th@2026-06-01"
+start = 63529
+end = 63674
+page = 42
+check = "4d0a0ca8239a"
+label = "12.08 CONSOLIDATION MOVE，Objective Consolidation 的移動中"
+
+[[questions.evidence]]
+doc = "gw:core-rules:11th@2026-06-01"
+start = 64167
+end = 64250
+page = 42
+check = "a58dfc75e508"
+label = "12.08 CONSOLIDATION MOVE，Objective Consolidation 的移動後"
+
+[[questions.evidence]]
+doc = "gw:core-rules:11th@2026-06-01"
+start = 76202
+end = 76287
+page = 52
+check = "de78697c6662"
+label = "14.02 LEVEL OF CONTROL，within range 的定義"
+
+[[questions.near_miss]]
+doc = "gw:core-rules:11th@2026-06-01"
+start = 63380
+end = 63524
+page = 42
+check = "caa25ee61dc2"
+label = "12.08 CONSOLIDATION MOVE，Engaging Consolidation 的移動中"
+
+[[questions.near_miss]]
+doc = "gw:core-rules:11th@2026-06-01"
+start = 136237
+end = 136364
+page = 88
+check = "6a681a4257c5"
+label = "Rules Appendix：OBJECTIVES NOT WITHIN A TERRAIN AREA"
