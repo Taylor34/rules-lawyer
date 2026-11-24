@@ -3,6 +3,7 @@
 - PDF（core rules、勘誤）：`pdf.py`，抽取方式 `pdf-text-v1`。
 - Wahapedia 匯出 CSV（datasheet）：`psv.py` 解析、`wahapedia.py` 排版，renderer `datasheet-text-v1`。
 - 文字層與紀錄的格式、在 data/ 的存放方式：`textlayer.py`。
+- 切塊：`chunk.py`，切塊器 A（依行裝箱，experiments/2026-11-24-chunking/README.md 第 2 節）。
 - 依語料設定整批執行：`python -m rules_lawyer.ingest --corpus corpora/<名稱>/corpus.toml`。
 
 格式依 docs/adr/0001-eval-dataset-format.md 第 1、2 節。
@@ -16,6 +17,16 @@
     layer.record["pages"]      # 逐頁的 page、start、end
 """
 
+from .chunk import (
+    DEFAULT_LIMIT,
+    Chunk,
+    ChunkResult,
+    Section,
+    chunk_document,
+    chunk_record,
+    chunk_set_sha256,
+    chunk_text,
+)
 from .textlayer import (
     TextLayer,
     TextLayerError,
@@ -27,6 +38,14 @@ from .textlayer import (
 )
 
 __all__ = [
+    "DEFAULT_LIMIT",
+    "Chunk",
+    "ChunkResult",
+    "Section",
+    "chunk_document",
+    "chunk_record",
+    "chunk_set_sha256",
+    "chunk_text",
     "TextLayer",
     "TextLayerError",
     "iter_records",
