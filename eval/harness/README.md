@@ -1,6 +1,6 @@
 # eval/harness
 
-評測框架。內容有評測集的格式定義、loader 與 validator（T12），範圍覆蓋的檢索評分（T15），以及作答 runner（T18，v0 不檢索直接作答）；格式與計分規則依 [ADR-0001](../../docs/adr/0001-eval-dataset-format.md)（schema 1）。
+評測框架。內容有評測集的格式定義、loader 與 validator（T12），範圍覆蓋的檢索評分（T15），以及作答 runner（T18 的 v0 不檢索直接作答；T29 的檢索前 k 名與正確段落對照組）；格式與計分規則依 [ADR-0001](../../docs/adr/0001-eval-dataset-format.md)（schema 1）。
 
 - 只用標準函式庫。作答 runner（`answer.py` 與 `cli.py` 的 `answer`）另外依賴 `rules_lawyer.generation` 的生成器介面；其餘模組不依賴 `rules_lawyer`。
 - 不在 `src/` 的套件內，import 路徑是 `eval.harness`，要從 repo 根目錄執行。
@@ -15,7 +15,7 @@
 | `scoring.py` | 檢索結果的格式、截斷（前 k 名、固定 token 預算）、覆蓋率、找到、命中、版本干擾 |
 | `stats.py` | 配對比較：勝／負／平與 exact McNemar |
 | `evaluate.py` | 跑評測（逐題結果與彙總）、設定雜湊、健全性檢查 |
-| `answer.py` | 作答 runner：逐題呼叫生成器（v0 不附參考文字），輸出回答、model ID、參數、延遲與 token |
+| `answer.py` | 作答 runner：逐題呼叫生成器（閉卷、檢索前 k 名、正確段落對照組），輸出回答、放進 prompt 的段落、model ID、參數、延遲與 token |
 | `cli.py` | 指令列工具：`validate`、`score`、`sanity`、`compare`、`answer` |
 
 ## 讀取評測集
@@ -131,9 +131,17 @@ report = evaluate(dataset, retrieve, EvalConfig(retriever="bm25:v1"))
 report["summary"]["variants"]["clear"]["metrics"]["k=5"]["1.0"]["recall"]
 ```
 
-## 作答：`answer`（v0 runner）
+## 作答：`answer`
 
-v0 是純 LLM baseline：每一題只把題目交給生成器，不檢索、不附參考文字。生成器用 `rules_lawyer.generation` 的 adapter（設定格式見 `src/rules_lawyer/generation/registry.py`）。
+生成器用 `rules_lawyer.generation` 的 adapter（設定格式見 `src/rules_lawyer/generation/registry.py`）。參考文字有三種來源，共用同一份輸出格式，才能逐題比較：
+
+| 來源 | 參數 | `system` | 放進 prompt 的段落 |
+|---|---|---|---|
+| 閉卷（v0，純 LLM baseline） | 不給下面的參數 | `v0-closed-book` | 無 |
+| 簡易生成（T29） | `--retriever 模組:函式 --top-k K --text-layers 模組:函式` | `top-k` | 用題目查檢索器，前 K 名結果依排名編成 `[1]`…`[K]`；結果比 K 少時有幾段放幾段 |
+| 正確段落對照組（T29，oracle） | `--oracle --text-layers 模組:函式` | `oracle-passages` | 不檢索，該題每個必要段落的**主要位置**（不是替代位置），依評測集的順序 |
+
+正確段落對照組和簡易生成用同一個生成器、同一份 prompt，差別只在段落從哪裡來：對照組答對、簡易生成答錯的題目是檢索失敗；兩組都答錯的是生成失敗。段落原文由 `--text-layers` 的文字層取出（組法見 `src/rules_lawyer/generation/passages.py`），輸出只記位置。
 
 ```sh
 # 本機 Ollama（adapter 預設 qwen3:8b），跑 dev、ready 的題目的清楚版
@@ -142,6 +150,15 @@ uv run python -m eval.harness answer eval/dataset/w40k.toml --adapter ollama
 # 用假 adapter 試跑（不需要 GPU 與推論服務）
 uv run python -m eval.harness answer tests/eval_harness/fixtures/example.toml \
     --adapter fake --out data/answers/example.json
+
+# 簡易生成：假檢索器的前 3 名（假資料）
+uv run python -m eval.harness answer tests/eval_harness/fixtures/example.toml \
+    --adapter fake --retriever tests.eval_harness.retrievers:lexical --top-k 3 \
+    --text-layers tests.eval_harness.fakes:provider
+
+# 正確段落對照組（假資料）；真實語料的文字層用 scripts.text_layers:provider
+uv run python -m eval.harness answer tests/eval_harness/fixtures/example.toml \
+    --adapter fake --oracle --text-layers tests.eval_harness.fakes:provider
 ```
 
 | 參數 | 說明 |
@@ -155,10 +172,16 @@ uv run python -m eval.harness answer tests/eval_harness/fixtures/example.toml \
 | `--split` | `dev`（預設）或 `test`。test 必須明確指定 |
 | `--variant` | 查詢版本 `clear`（預設）、`vague`、`en`，可重複。題目沒有該版本的文字時略過，列在 `summary.skipped` |
 | `--status` | 要跑的題目狀態，可重複；預設 `ready`。閉卷作答不需要位置，要先試跑 draft 的題目可以加 `--status draft` |
+| `--retriever 模組:函式` | 檢索器（介面同 `score`）；給了就是簡易生成。不能和 `--oracle` 一起給 |
+| `--retriever-params JSON` | 傳給檢索器的關鍵字參數（JSON 物件），列入設定雜湊；只能和 `--retriever` 一起用 |
+| `--top-k K` | 放進 prompt 的檢索結果數（正整數）；`--retriever` 時必填，其他時候不能給 |
+| `--oracle` | 正確段落對照組 |
+| `--text-layers 模組:函式` | 提供文字層的函式（同 `validate`、`sanity`）；`--retriever` 與 `--oracle` 時必填，閉卷時不能給 |
 | `--out` | 輸出檔案；沒給就寫到 `data/answers/<系統>_<評測集名稱>-<版本>_<split>_<設定雜湊前 12 碼>.json` |
 
 - **temperature 與 seed 一律固定**：指令列與設定檔都沒給時用預設值，並明確傳給 adapter。生成器的 `describe()["params"]` 沒有回報這兩個值時直接拒絕，一題都不問。
-- 彙總印到 stderr。結束碼：`0` 全部答完；`1` 有題目生成失敗（輸出照寫，該題的 `error` 有訊息）；`2` 參數錯誤、評測集沒通過檢查或生成器設定不對。
+- 彙總印到 stderr。結束碼：`0` 全部答完；`1` 有題目生成失敗（輸出照寫，該題的 `error` 有訊息）；`2` 參數錯誤、評測集沒通過檢查、生成器設定不對、檢索結果格式不對、取不到文字層，或對照組的位置與文字層的 `check` 不符（文字層不是標註時的版本）。
+- **對照組不作答的題目**：沒有必要段落的題目（無答案題，`reason` 為 `unanswerable`），以及必要段落的主要位置沒有範圍的 draft 題（`no-range`），列在 `summary.excluded`，不交給生成器。改成閉卷作答會換成另一種 prompt，就不是同一個對照組了。
 - 輸出含模型的回答，可能帶出語料內容，**只能放 `data/`**；`experiments/` 只寫輸出的位置與設定雜湊。
 
 輸出（JSON，`format` 為 `rules-lawyer/answer-run@1`）：
@@ -166,13 +189,14 @@ uv run python -m eval.harness answer tests/eval_harness/fixtures/example.toml \
 | 欄位 | 內容 |
 |---|---|
 | `created_at` | 執行時間（UTC） |
-| `system` | `v0-closed-book` |
+| `system` | `v0-closed-book`、`top-k` 或 `oracle-passages`（見上表） |
 | `dataset` | 評測集的 `name`、`version`、`schema`、`sha256`、`split` |
 | `model`、`sampling` | model ID，以及 `temperature`、`seed` |
 | `generator` | 生成器的 `describe()`：adapter、model、全部參數、prompt 版本 |
-| `config`、`config_hash` | 這次執行的設定（系統、生成器、split、查詢版本、狀態）與它的 sha256 |
-| `summary` | 題數、回答數、失敗數、略過的題目、到達生成上限的題數、token 總數、延遲（總和、平均、中位數、最大） |
-| `results[]` | 逐題：`id`、`type`、`status`、`variant`、`question`（送給生成器的題目）、`answer`、`finish_reason`、`prompt_tokens`、`completion_tokens`、`latency_s`、`usage_detail`（adapter 特有的細項）、`error` |
+| `config`、`config_hash` | 這次執行的設定（系統、生成器、split、查詢版本、狀態；簡易生成與對照組另有 `contexts`：來源、檢索器與參數、k、文字層）與它的 sha256。閉卷的設定內容與 T29 之前相同，雜湊不變 |
+| `summary` | 題數、回答數、失敗數、略過的題目（`skipped`）、對照組不作答的題目（`excluded`）、到達生成上限的題數、token 總數、延遲（總和、平均、中位數、最大） |
+| `results[]` | 逐題：`id`、`type`、`status`、`variant`、`question`（送給生成器的題目）、`contexts`（放進 prompt 的段落，見下）、`answer`、`citations`（回答裡引用到的段落編號，依第一次出現的順序）、`finish_reason`、`prompt_tokens`、`completion_tokens`、`latency_s`、`usage_detail`（adapter 特有的細項）、`error` |
+| `results[].contexts[]` | 依 prompt 裡的順序：`marker`（prompt 裡的編號 `[n]`）、`doc`、`spans`（`[[start, end], …]`）、`rank` 與 `tokens`（簡易生成：檢索器給的排名與 token 數；對照組是 `null`）、`evidence`（對照組：第幾個必要段落；簡易生成是 `null`）。不含原文 |
 
 輸出不含參考答案與判定要點，評分時另外對照評測集。拿不到的 token 數是 `null`，彙總遇到 `null` 就不加總。
 
@@ -183,7 +207,16 @@ from eval.harness import AnswerConfig, load_dataset, run_answers
 from rules_lawyer.generation import create_generator
 
 generator = create_generator({"adapter": "ollama", "temperature": 0.0, "seed": 0})
-report = run_answers(load_dataset("eval/dataset/w40k.toml"), generator, AnswerConfig())
+dataset = load_dataset("eval/dataset/w40k.toml")
+report = run_answers(dataset, generator, AnswerConfig())
+
+# 簡易生成與對照組：設定裡寫名稱（列入雜湊），函式另外傳入
+top_k = AnswerConfig(
+    contexts="top-k", retriever="bm25:v1", top_k=5, text_layers="scripts.text_layers:provider"
+)
+report = run_answers(dataset, generator, top_k, retrieve=retrieve, text_layers=provider)
+oracle = AnswerConfig(contexts="oracle", text_layers="scripts.text_layers:provider")
+report = run_answers(dataset, generator, oracle, text_layers=provider)
 ```
 
 ## 檢查評測集
@@ -301,4 +334,6 @@ def provider(doc_id: str) -> TextLayer | None:
 - **評分的門檻比較用精確分數。** 覆蓋率以 `Fraction` 計算，再與門檻比較，避免浮點誤差（例如 49/100 對 0.5）；輸出的覆蓋率才轉成浮點數。
 - **跑 test 不會自動寫實驗紀錄。** ADR-0001 第 6 節要求把每次 test 執行記進實驗紀錄；目前只在 stderr 提醒，由人記錄。
 - **固定 temperature 與 seed 不保證回答逐字相同。** 2026-11-20 用 Ollama、`qwen3:8b`、temperature 0、seed 0 對同樣 8 題連跑三次，回答逐字相同的題數是 3/8（第 1、2 次）與 7/8（第 2、3 次）；原因沒有查證。比較兩個系統時，以同一份輸出檔為準，不要假設重跑會得到同一份回答。
+- **簡易生成的檢索結果是空的時，生成器收到的是閉卷 prompt。** `rules_lawyer.generation.prompt.build_messages` 在沒有段落時用閉卷的指示；檢索器回傳空結果的題目，`contexts` 是空的，可以從輸出看出來。
+- **段落有多個範圍時，各範圍的原文以換行相接，算成一段。** `Context.start`、`end` 只在剛好一個範圍時填入。
 - **`answer` 不檢查 `--out` 是否在 `data/` 底下。** 預設路徑在 `data/answers/`；自己指定路徑時要放在 `data/`。
