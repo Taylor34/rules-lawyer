@@ -11,6 +11,9 @@ dependencies = [
   # BM25（T21 選定，T26 起由 retrieval 使用）。版本固定，並與 tests/golden/bm25.json 記錄的版本一致；
   # 升級時要重跑 notebooks/bm25.ipynb 重產 golden。選型見 experiments/2026-11-24-bm25-selection/
   "bm25s==0.3.16",
+  # pgvector 的連線（T28 起由 retrieval 使用）。binary 版自帶 libpq，不必在系統安裝。
+  # 向量以 pgvector 的文字格式傳入，不另外依賴 pgvector-python。
+  "psycopg[binary]==3.3.9",
 ]
 
 [dependency-groups]
