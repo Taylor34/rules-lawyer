@@ -80,16 +80,22 @@ data/            語料與衍生資料，不進版控
 
 ## Asana 專案
 
-workspace「Personal」底下有三個專案。新增專案或改變用途時，要同步更新這一節。
+workspace「Personal」底下有三個專案，其中 Pipeline 觀察已停用。新增專案或改變用途時，要同步更新這一節。
 
 | 專案 | GID | 用途 | 區段 |
 |---|---|---|---|
-| rules-lawyer | `1220196655459846` | 產品開發任務：依 `docs/plan.md` 拆出的 T00–T45 與 milestone C1–C5。分支名稱與 `Asana-Task` trailer 裡的 GID 都是這個專案的任務。`scripts/` 的 Asana 腳本預設也操作這個專案。 | To Do／Doing／Verification／Done／IceBox |
-| Pipeline 觀察 | `1220470320192307` | 記錄 asana-task-pipeline 本身的問題（環境、pipeline 設定、plugin 行為），一個現象開一張任務。和產品任務分開記，才不會把「產品任務失敗」和「pipeline 有問題」混為一談。 | 觀察中／修正中／已解決 |
+| rules-lawyer | `1220196655459846` | 產品開發任務：依 `docs/plan.md` 拆出的 T00–T45 與 milestone C1–C5。分支名稱與 `Asana-Task` trailer 裡的 GID 都是這個專案的任務。`scripts/` 的 Asana 腳本預設也操作這個專案。pipeline 本身的觀察紀錄也記在這個專案的「Pipeline 觀察」區段（見下方）。 | To Do／Doing／Verification／Done／IceBox／Pipeline 觀察 |
+| Pipeline 觀察（已停用） | `1220470320192307` | **2026-11-24 起停用，不要再往這個專案建立或修改任務。** 原本用來記錄 asana-task-pipeline 本身的問題。停用原因：專案被鎖住，推測是 Asana 試用到期所致（未向 Asana 查證）。舊紀錄留在原處，沒有搬移。 | 觀察中／修正中／已解決 |
 | 測試用專案 | `1220196655459852` | 專門用來測試工具或 Asana 工作流，例如 asana-tools plugin 新版本的行為（`[ac-test]`、`[閘門實測]` 等）。裡面放的是與產品無關的練習任務。 | To Do／Doing／Verification／Done／IceBox |
 
-- 派工：任務指派給 bot 帳號 Taylor_bot（GID `1220203986713392`），而且放在 To Do，pipeline 就會接手。rules-lawyer 和測試用專案都有 pipeline 用的區段；Pipeline 觀察刻意不用這組區段名，所以不會被 pipeline 接手。
-- 細部規則以各專案在 Asana 上的說明為準，這裡不重複寫，避免出現兩份而不同步。rules-lawyer 與 Pipeline 觀察的說明寫在描述欄位：rules-lawyer 有派工規則、「一次通過」的定義、審閱紀錄與 Milestone check 的格式；Pipeline 觀察有任務名稱與欄位格式。測試用專案的說明寫在專案簡介（project brief），描述欄位是空的。
+- 派工：任務指派給 bot 帳號 Taylor_bot（GID `1220203986713392`），而且放在 To Do，pipeline 就會接手。rules-lawyer 和測試用專案都有 pipeline 用的區段。
+- 細部規則以各專案在 Asana 上的說明為準，這裡不重複寫，避免出現兩份而不同步。rules-lawyer 的說明寫在描述欄位，有派工規則、「一次通過」的定義、審閱紀錄與 Milestone check 的格式。測試用專案的說明寫在專案簡介（project brief），描述欄位是空的。
+- Pipeline 觀察：asana-task-pipeline 本身的現象（環境、pipeline 設定、plugin 行為），記在 rules-lawyer 專案的「Pipeline 觀察」區段，一個現象開一張任務。問題與好現象都記，好現象在任務名稱結尾加「（好現象）」。
+  - 這類任務不指派給 Taylor_bot，也不放進 To Do／Doing／Verification／Done，所以不會被 pipeline 接手。
+  - 和產品任務同在一個專案，統計產品任務（例如「一次通過」）時要排除這個區段，才不會把「產品任務失敗」和「pipeline 有問題」混為一談。
+  - 任務名稱：`[分類] 現象簡述`，分類為環境／pipeline 設定／plugin 行為／其他。
+  - 描述欄位：日期（第一次觀察到的日期）、狀態（觀察中／修正中／已解決，取代舊專案的三個區段；已解決時把任務標為完成）、現象（實際看到什麼，附錯誤訊息原文）、影響任務（任務編號；有沒有因此改用互動模式，有的話該任務不列入統計）、除錯耗時（分鐘，每天上限 2 小時，見 `docs/plan.md` 2.3）、處置（解法、繞過方式，或待決）、證據（`~/.asana-pipeline/logs/` 的 log 路徑、評論連結）。
+  - 這份格式原本寫在舊專案的描述欄位。舊專案已鎖住、無法再維護，所以改以這裡為準。
 - 執行任務時發現、可以晚點再做的建議，開成任務放在同一個專案的 IceBox 區段。
 - 使用者說要「測試」某個工具或 Asana 工作流（例如 plugin 新版本、pipeline 行為、建任務的閘門）時，直接在測試用專案建任務來測，不必先問要用哪個專案，也不要在 rules-lawyer 專案裡建測試任務。
   - 只有測工具或工作流才這樣做。測產品程式碼（pytest、評測集、檢索效果）跟 Asana 專案無關，照原本的方式做。
