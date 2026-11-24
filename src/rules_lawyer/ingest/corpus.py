@@ -8,10 +8,13 @@
 - `[[csv_sources]]`（Wahapedia 快照）：`id_prefix`、`title`、`kind`、`edition`、
   `effective_date`、`role`、`source_type`、`format`、`delimiter`、`encoding`、`path`；
   有 `version`（Last_update）、`manifest`、`factions`、`datasheets` 時用來核對快照。
+- `[chunking]`（可省略）：`heading_pattern`，切塊器 B 認 PDF 強制斷點的標題樣式（Python re）。
+  ingest 本身不切塊，只在讀設定時確認樣式編譯得過。
 
 其餘欄位（`notes`、`source_url` 等）是給人看的，ingest 不讀。
 """
 
+import re
 import tomllib
 from dataclasses import dataclass
 from datetime import date
@@ -62,6 +65,8 @@ class Corpus:
     data_root: str
     documents: tuple[PdfSource, ...]
     csv_sources: tuple[CsvSource, ...]
+    # 切塊器 B 的標題樣式（[chunking] heading_pattern）；沒有設定時是 None，PDF 就沒有強制斷點
+    heading_pattern: str | None = None
 
 
 def _required(table: dict[str, Any], key: str, where: str) -> str:
@@ -142,9 +147,20 @@ def load_corpus(path: Path) -> Corpus:
             )
         )
 
+    heading_pattern = config.get("chunking", {}).get("heading_pattern")
+    if heading_pattern is not None:
+        where = f"{path} 的 [chunking] heading_pattern"
+        if not isinstance(heading_pattern, str) or not heading_pattern:
+            raise CorpusConfigError(f"{where} 要是非空字串")
+        try:
+            re.compile(heading_pattern)
+        except re.error as error:
+            raise CorpusConfigError(f"{where} 不是合法的 Python re：{error}") from None
+
     return Corpus(
         name=_required(corpus, "name", f"{path} 的 [corpus]"),
         data_root=_required(corpus, "data_root", f"{path} 的 [corpus]"),
         documents=tuple(documents),
         csv_sources=tuple(csv_sources),
+        heading_pattern=heading_pattern,
     )
