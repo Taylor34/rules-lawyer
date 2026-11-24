@@ -638,3 +638,120 @@ stdout 印出寫入的路徑、段數與每段文件的 token 數；覆寫時另
 ### 會改動的外部物件
 
 只寫 `--out` 指定的檔案。不連網（設了 `HF_HUB_OFFLINE=1` 時）。
+
+## experiment_retrievers.py
+
+### 用途
+
+T30a（v1／v2 實驗）的檢索器進入點，給 `python -m eval.harness score`、`sanity`、`answer` 的 `--retriever` 用。三個函式：
+
+| 函式 | 檢索器 | 需要 |
+|---|---|---|
+| `scripts.experiment_retrievers:bm25` | T26 的 `BM25Retriever`，參數是 T21 的選定（`BM25Config()` 的預設值），索引的文字是 chunk 的 `text`（前綴加範圍內的原文） | 文字層、bge-m3 的 tokenizer（切塊用） |
+| `scripts.experiment_retrievers:dense` | T28 的 `PgVectorRetriever`，bge-m3 dense，cosine 精確搜尋 | 再加 GPU、pgvector，與 `build_vector_index.py` 建好的索引 |
+| `scripts.experiment_retrievers:sparse` | 同上，bge-m3 sparse（lexical weights），內積精確搜尋，只回傳分數大於 0 的 | 同上 |
+
+- 切塊器：`chunker="s1"` 是切塊器 B（T25 的 `chunk_document_structured`，標題樣式讀 `corpora/w40k/corpus.toml` 的 `[chunking] heading_pattern`）；`chunker="f2"` 是切塊器 A（T24 的 `chunk_document`）。補充組 f2a 是 `chunker="f2"` 加上較小的 `limit`。
+- token 的算法：bge-m3 的 tokenizer，不含特殊 token；上限含前綴（`experiments/2026-11-24-chunking/README.md` 2.1、2.4）。
+- 每次回傳 100 筆（`TOP_K`），結果格式是 eval.harness 的檢索結果（`rank`、`doc`、`spans`、`tokens`，另有 `score` 給分析用）。
+- harness 對每一題呼叫一次函式，所以文字層、chunk、BM25 索引、bge-m3 模型與資料庫連線都在第一次呼叫時建立，快取在記憶體裡。
+- 它不是指令列工具，沒有自己的指令；由 `--retriever` 載入。
+
+### 前置條件
+
+- 用專案的 uv 環境加 dependency group `model` 執行（`uv run --group model ...`）：切塊要 transformers 的 bge-m3 tokenizer，`dense`、`sparse` 另外要 FlagEmbedding 與 GPU。只 import 這個模組（例如 CI 的測試）不需要 `model`，模型相關的套件在用到時才 import。
+- 在 repo 根目錄執行，`scripts.experiment_retrievers` 才 import 得到。
+- 文字層已經抽到 `data/w40k/text/`（或 `RULES_LAWYER_TEXT_ROOT` 指定的目錄）。
+- `dense`、`sparse`：pgvector 服務在執行（`docker compose up -d`），`.env` 有連線設定（`rules_lawyer.retrieval.connection_settings`）；索引表 `rules_lawyer.chunks_<chunker>_<limit>` 已用 `build_vector_index.py` 建好。
+- VRAM：bge-m3（fp16）約 1.1GB，`dense`、`sparse` 只在查詢時用它。
+
+### 用法與參數
+
+```sh
+# BM25，s1（上限 256）
+uv run --group model python -m eval.harness score eval/dataset/w40k.toml \
+    --retriever scripts.experiment_retrievers:bm25 --retriever-params '{"chunker": "s1"}' \
+    --out data/runs/v1v2/s1-bm25.json
+
+# dense，f2 的補充組（上限 99）；要先建好 chunks_f2_99
+uv run --group model python -m eval.harness score eval/dataset/w40k.toml \
+    --retriever scripts.experiment_retrievers:dense --retriever-params '{"chunker": "f2", "limit": 99}' \
+    --out data/runs/v1v2/f2a-dense.json
+```
+
+| 參數（`--retriever-params` 的鍵） | 說明 |
+|---|---|
+| `chunker` | `s1` 或 `f2`，預設 `s1` |
+| `limit` | chunk 的 token 上限（含前綴），正整數，預設 `256` |
+
+| 環境變數 | 說明 |
+|---|---|
+| `RULES_LAWYER_TEXT_ROOT` | 文字層的根目錄，見「text_layers.py」一節 |
+| `POSTGRES_USER`、`POSTGRES_DB`、`POSTGRES_PASSWORD`、`PGVECTOR_PORT`、`PGVECTOR_HOST` | pgvector 的連線設定，沒有設定的從 repo 根目錄的 `.env` 讀 |
+
+`--retriever-params` 會列入 harness 的設定雜湊：`{"chunker": "s1"}` 與 `{"chunker": "s1", "limit": 256}` 檢索結果相同，但設定雜湊不同。重跑要比對輸出時，參數照原本的寫法給。
+
+### 冪等行為
+
+只讀取文字層與索引表，不寫入。同一份文字層、同一個索引，檢索結果相同（BM25 與 pgvector 精確搜尋同分時都依 chunk 的順序排），所以 `score` 重跑的輸出逐字相同。
+
+`dense`、`sparse` 在第一次查詢前檢查索引表的 COMMENT（`build_vector_index.py` 寫入）：切塊器、上限、embedding 的模型與 `max_length` 要和這次相同，表的筆數要和記錄的 chunk 數相同；不符時丟出 `RuntimeError`，harness 以結束碼 `2` 結束。
+
+### 輸出說明
+
+回傳 eval.harness 的檢索結果（`list[dict]`），不印任何東西。輸出由 harness 寫，只有 ID、範圍、token 數與分數，不含語料原文。
+
+測試（`tests/test_experiment_retrievers.py`）換掉的依賴：`make_token_counter`、`make_embedder`、`open_index`、`write_index_meta`、`read_index_meta`，換完呼叫 `reset()` 清掉快取。
+
+### 會改動的外部物件
+
+無。只讀取文字層與 pgvector 的索引表（`rules_lawyer` schema）。
+
+## build_vector_index.py
+
+### 用途
+
+建 T30a 的向量索引：把一組 chunk 的 bge-m3 dense 與 sparse 向量寫進 pgvector，一組 chunk 一張表（`rules_lawyer.chunks_<chunker>_<limit>`），給 `experiment_retrievers.py` 的 `dense`、`sparse` 用。
+
+- 切塊、token 的算法、embedding 的設定和 `experiment_retrievers.py` 共用同一份程式（`chunk_set`、`EMBEDDING`）。
+- embedding：`BAAI/bge-m3`、fp16、`max_length` 512、`batch_size` 32（512 × 32 = 16,384，是 T16 實測建議的單一 batch 上限）。chunk 最多 256 個 token（不含特殊 token），所以預期沒有 chunk 被截斷。
+- 寫入用 T28 的 `PgVectorIndex.build`（DROP 再 CREATE，一個 transaction），表不存 chunk 的文字。建完在表的 COMMENT 寫入切塊器、上限、chunk 數、chunk 集合的雜湊與 embedding 設定。
+
+### 前置條件
+
+- 本機 GPU（bge-m3 fp16 約 1.1GB VRAM）與已下載到 HF 快取的 `BAAI/bge-m3`；用 `uv run --group model` 執行。
+- pgvector 服務在執行（`docker compose up -d`），`.env` 有連線設定。
+- 文字層已經抽到 `data/w40k/text/`（或 `RULES_LAWYER_TEXT_ROOT` 指定的目錄）。
+
+### 用法與參數
+
+```sh
+uv run --group model python scripts/build_vector_index.py --chunker s1
+uv run --group model python scripts/build_vector_index.py --chunker f2 --limit 99 \
+    --out data/runs/v1v2/index/chunks_f2_99.json
+```
+
+| 參數 | 說明 |
+|---|---|
+| `--chunker s1\|f2` | 必填。`s1` 是切塊器 B，`f2` 是切塊器 A |
+| `--limit N` | chunk 的 token 上限（含前綴），預設 256 |
+| `--out 檔案` | 另外把統計寫成 JSON（欄位同下方的 stdout），不含語料原文 |
+
+全語料（3,228 份文件）一組約 2 分鐘（RTX 3060；切塊約 15–25 秒，其餘是 embedding 與寫入）。
+
+### 冪等行為
+
+可以重跑：每次都 DROP 再 CREATE 同一張表，同一份文字層與同一個設定會寫入同樣的 chunk 與向量（fp16 推論在不同環境可能有微小差異）。中途失敗時 transaction rollback，舊的表保持原狀。
+
+有任何 chunk 被 embedding 截斷時不寫入資料庫（控制變因 10 要求是 0），舊的表保持原狀。
+
+### 輸出說明
+
+stdout 依序印出：表名、切塊器與上限、chunk 數、chunk 集合的雜湊（`rules_lawyer.ingest.chunk_set_sha256`）、超過上限的塊數、token 數的平均／中位數／p90／最大、文字層的總雜湊、embedding 被截斷的 chunk 數，最後是「已寫入，耗時 N 秒」。embedding 的進度印在 stderr。
+
+結束碼：`0` 已寫入；`1` 有 chunk 被截斷，沒有寫入；`2` 參數錯誤（例如 `--limit` 不是正整數）。
+
+### 會改動的外部物件
+
+- pgvector：`rules_lawyer` schema 的 `chunks_<chunker>_<limit>` 這張表（DROP 再 CREATE，並設定 COMMENT）；schema 或 `vector` extension 不存在時建立。
+- 有給 `--out` 時寫那個檔案。
