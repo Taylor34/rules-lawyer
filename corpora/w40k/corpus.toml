@@ -14,6 +14,15 @@ current_edition = "11th"
 data_root = "data/w40k"     # 相對於 repo 根目錄
 inventoried_at = "2026-11-12"
 
+# 切塊器 B（結構切塊）的設定：experiments/2026-11-24-chunking/README.md 2.3。
+#   heading_pattern  沒有 sections 的文件（PDF）用來認強制斷點的標題樣式，Python re，
+#                    以 re.search 對每一行（不含換行字元）比對，所以整行比對要自己帶 ^、$。
+#                    意思是：整行是全大寫的標題，後面接一個空白與「兩位數.兩位數」的條號，
+#                    行尾可以有一個 \x08。字串用 TOML 的 literal string（'''），反斜線照原樣傳給 re。
+#                    datasheet 有 sections，用段落的第一行當斷點，不用這個樣式。
+[chunking]
+heading_pattern = '''^(?:\d+\. )?[A-Z\[][A-Z0-9 \-‑\[\]'’,/&+:!?()]* \d{2}\.\d{2}\x08?$'''
+
 # ---------------------------------------------------------------------------
 # 欄位說明（documents 與 csv_sources 共用）
 #   id             邏輯 ID，格式 <來源>:<種類>:<版次>。完整文件 ID 是 <id>@<version>，

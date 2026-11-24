@@ -1,7 +1,7 @@
 """切塊：把一份文件的文字層切成 chunk。
 
-切法依 experiments/2026-11-24-chunking/README.md 第 2 節。這裡實作的是共用的依行裝箱（2.1），
-也就是切塊器 A（F2）。切塊器 B（S1，T25）在這之上加強制斷點與標題行前綴。
+切法依 experiments/2026-11-24-chunking/README.md 第 2 節。這裡實作共用的依行裝箱（2.1，
+也就是切塊器 A／F2），以及在它之上加強制斷點與標題行前綴的切塊器 B（S1，2.3–2.5）。
 
 - 每份文件各自切，chunk 不跨文件。
 - 分行用 `text.split("\\n")`，不用 `splitlines()`（ADR-0001 第 1 節）。
@@ -18,14 +18,28 @@
 
 - datasheet（紀錄有 `sections`）：範圍不是從 0 開始的 chunk 加上 `header` 段落的全文。
 - 其他文件（PDF）：每一塊都加紀錄的 `title`（ingest 從 corpus.toml 的 `title` 抄過來）。
+
+切塊器 B（`chunk_text_structured`、`chunk_document_structured`）：
+
+- 強制斷點（2.3）：datasheet 是每個段落的第一行（`sections[i].start` 所在的行），
+  其他文件是符合標題樣式的行。樣式是語料設定（corpus.toml 的 `[chunking] heading_pattern`），
+  由呼叫端傳入，這個模組不寫死。樣式以 `re.search` 對每一行（不含換行字元）比對，
+  所以要整行符合時樣式自己帶 `^`、`$`。
+- 不論目前的 chunk 還剩多少空間，都在強制斷點之前結束：文字在每個斷點切開，各段各自依行裝箱。
+  很短的塊不合併。
+- 接續的塊（同一個條文或段落的第 2 塊以後）在文件層的前綴後面再加上開啟它的那一行原文（2.4）。
+- 每一塊帶 `section`（斷點的行起點與標籤）與 `part`／`parts`（2.5）。第一個斷點之前的文字
+  不屬於任何條文，三個欄位都是空值。PDF 的標籤是標題行的原文，datasheet 的標籤是段落的 `name`。
+- 沒有任何強制斷點的文件，輸出和切塊器 A 完全相同。
 """
 
 from __future__ import annotations
 
+import bisect
 import hashlib
 import json
 import re
-from collections.abc import Callable, Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator, Sequence
 from dataclasses import dataclass
 from typing import Any
 
@@ -213,6 +227,165 @@ def chunk_document(
     return chunk_text(
         layer.doc,
         layer.text,
+        count_tokens=count_tokens,
+        limit=limit,
+        prefix=document_prefix(layer),
+    )
+
+
+@dataclass(frozen=True)
+class Break:
+    """強制斷點（README 2.3）：這一行的起點與它開啟的條文或段落的標籤。
+
+    `line` 是這一行的原文（不含換行字元），接續的塊用它當標題行前綴（2.4）。
+    """
+
+    start: int
+    label: str
+    line: str
+
+
+def heading_breaks(text: str, pattern: str | re.Pattern[str]) -> list[Break]:
+    """PDF 的強制斷點：符合標題樣式的行。標籤是標題行的原文。
+
+    分行用 `split("\\n")`，樣式以 `re.search` 對每一行比對（樣式自己帶 `^`、`$`）。
+    """
+    regex = re.compile(pattern) if isinstance(pattern, str) else pattern
+    breaks = []
+    for lo, hi in _lines(text, 0, len(text)):
+        # 比對切出來的這一行（不是在整份文字上指定 pos），`^`、`$` 才會對齊這一行的頭尾
+        line = text[lo:hi]
+        if regex.search(line) is not None:
+            breaks.append(Break(lo, line, line))
+    return breaks
+
+
+def section_breaks(text: str, sections: Sequence[dict[str, Any]]) -> list[Break]:
+    """datasheet 的強制斷點：每個段落的第一行（`sections[i].start` 所在的行）。標籤是段落的 `name`。
+
+    兩個段落從同一行開始時只算一個斷點，標籤用前一個段落的；依原文順序回傳。
+    """
+    starts = [lo for lo, _ in _lines(text, 0, len(text))]
+    found: dict[int, Break] = {}
+    for section in sorted(sections, key=lambda s: s["start"]):
+        offset = section["start"]
+        if not 0 <= offset <= len(text):
+            raise ValueError(f"段落的起點不在文字範圍內：{section}")
+        lo = starts[bisect.bisect_right(starts, offset) - 1]
+        hi = text.find("\n", lo)
+        hi = len(text) if hi < 0 else hi
+        found.setdefault(lo, Break(lo, section["name"], text[lo:hi]))
+    return [found[lo] for lo in sorted(found)]
+
+
+def document_breaks(layer: TextLayer, heading_pattern: str | None) -> list[Break]:
+    """一份文件的強制斷點：紀錄有 `sections` 用段落，否則用標題樣式；沒有樣式就沒有斷點。"""
+    sections = layer.record.get("sections")
+    if sections is not None:
+        return section_breaks(layer.text, sections)
+    if heading_pattern is None:
+        return []
+    return heading_breaks(layer.text, heading_pattern)
+
+
+def chunk_text_structured(
+    doc: str,
+    text: str,
+    *,
+    breaks: Sequence[Break],
+    count_tokens: TokenCounter,
+    limit: int = DEFAULT_LIMIT,
+    prefix: PrefixFn | None = None,
+) -> ChunkResult:
+    """切塊器 B（S1）：在每個強制斷點切開，各段依行裝箱（README 2.3–2.5）。
+
+    - `breaks` 是強制斷點，起點要是一行的起點；依原文順序排列、不重複。
+    - `prefix` 是文件層的前綴（與切塊器 A 相同）。接續的塊在它後面再加上斷點那一行的原文。
+    - 第一個斷點之前的一段沒有 `section`，照 2.1 裝箱。
+    - `index` 依原文順序從 0 起算；`part`／`parts` 是這一塊在所屬段的第幾塊、共幾塊。
+    """
+    starts = [b.start for b in breaks]
+    if starts != sorted(set(starts)):
+        raise ValueError("強制斷點要依原文順序排列、不重複")
+    for b in breaks:
+        if not (
+            b.start == 0 or (0 < b.start <= len(text) and text[b.start - 1] == "\n")
+        ):
+            raise ValueError(f"強制斷點不是一行的起點：{b.start}")
+
+    # 段：每一段從一行的起點開始，到下一段起點前的換行字元為止。
+    # 第一個斷點之前的文字（沒有就略過）是不屬於任何條文的一段。
+    ends = [b.start - 1 for b in breaks[1:]] + [len(text)] * bool(breaks)
+    bounds: list[tuple[int, int, Break | None]] = []
+    if not breaks or breaks[0].start > 0:
+        bounds.append((0, breaks[0].start - 1 if breaks else len(text), None))
+    bounds.extend((b.start, end, b) for b, end in zip(breaks, ends, strict=True))
+
+    chunks: list[Chunk] = []
+    over_limit = 0
+    for lo, hi, owner in bounds:
+        seg_prefix = prefix
+        if owner is not None:
+            first = _strip(text, lo, hi)[0]
+            seg_prefix = _continuation_prefix(prefix, owner.line, first)
+        spans, over = pack(
+            text,
+            limit=limit,
+            count_tokens=count_tokens,
+            prefix=seg_prefix,
+            start=lo,
+            end=hi,
+        )
+        over_limit += over
+        section = None if owner is None else Section(owner.start, owner.label)
+        for part, s in enumerate(spans, start=1):
+            chunks.append(
+                Chunk(
+                    doc=doc,
+                    index=len(chunks),
+                    start=s.start,
+                    end=s.end,
+                    tokens=s.tokens,
+                    text=s.text,
+                    section=section,
+                    part=None if owner is None else part,
+                    parts=None if owner is None else len(spans),
+                )
+            )
+    return ChunkResult(chunks=chunks, over_limit=over_limit)
+
+
+def _continuation_prefix(
+    doc_prefix: PrefixFn | None, line: str, first: int
+) -> PrefixFn:
+    """段內的前綴：文件層的前綴在前；範圍不是從這一段的第一個字開始的塊（接續的塊）再加標題行。"""
+
+    def prefix(start: int) -> str | None:
+        parts = []
+        if doc_prefix is not None and (pre := doc_prefix(start)) is not None:
+            parts.append(pre)
+        if start > first:
+            parts.append(line)
+        return "\n".join(parts) if parts else None
+
+    return prefix
+
+
+def chunk_document_structured(
+    layer: TextLayer,
+    *,
+    count_tokens: TokenCounter,
+    heading_pattern: str | None,
+    limit: int = DEFAULT_LIMIT,
+) -> ChunkResult:
+    """切塊器 B（S1）切一份文件：強制斷點、文件層的前綴與標題行前綴（README 2.3–2.5）。
+
+    `heading_pattern` 是語料設定的標題樣式（`Corpus.heading_pattern`），只用在沒有 `sections` 的文件。
+    """
+    return chunk_text_structured(
+        layer.doc,
+        layer.text,
+        breaks=document_breaks(layer, heading_pattern),
         count_tokens=count_tokens,
         limit=limit,
         prefix=document_prefix(layer),
