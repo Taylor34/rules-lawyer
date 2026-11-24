@@ -1,34 +1,61 @@
-"""作答 runner：用評測集的題目呼叫生成器，輸出逐題的回答與用量。
+"""作答 runner：用評測集的題目呼叫生成器，輸出逐題的回答、放進 prompt 的段落與用量。
 
-v0（純 LLM baseline）是「不檢索直接作答」：每一題只把題目交給生成器，
-不附任何參考文字（`contexts` 為空）。之後有檢索的版本沿用同一份輸出格式，
-才能逐題比較。
+三種參考文字的來源（`AnswerConfig.contexts`），共用同一份輸出格式，才能逐題比較：
+
+- `closed-book`（v0，純 LLM baseline）：不檢索直接作答，`contexts` 為空。
+- `top-k`（簡易生成，T29）：用題目查檢索器，前 k 名結果的原文依排名編成 `[1]`…`[k]`。
+- `oracle`（正確段落對照組，T29）：不檢索，直接把該題每個必要段落的**主要位置**
+  依評測集的順序放進 prompt。和 `top-k` 對照，才分得出答錯是檢索沒找到、還是生成沒用好。
 
 - 生成器由呼叫端傳入（`rules_lawyer.generation.Generator`），runner 不認得任何模型。
+- 段落的原文從呼叫端傳入的文字層取出（`TextLayerProvider`），組 prompt 的方式見
+  `rules_lawyer.generation.passages`。輸出只記段落的位置（文件 ID 與範圍），不記原文。
 - **temperature 與 seed 必須固定**：`describe()["params"]` 沒有回報這兩個值的生成器
   一律拒絕（`AnswerError`），避免留下一份說不出取樣設定的回答。
 - 預設只跑 dev、只跑 `ready` 的題目；test 必須明確指定（ADR-0001 第 6 節）。
 - 輸出含模型的回答，一律放 `data/`（不進版控）；`experiments/` 只寫位置與設定雜湊。
 - 輸出不含參考答案與判定要點：T20 的評分另外對照評測集。
 - 單題生成失敗（`GenerationError`）不中斷：該題記下錯誤訊息，其餘照跑。
+  檢索結果格式不對、取不到文字層、位置與文字層不符則是設定問題，整次丟 `AnswerError`。
+- `oracle` 沒有必要段落可放的題目（無答案題、位置沒有範圍的 draft 題）不作答，
+  列在 `summary.excluded`：把它們改成閉卷作答會換成另一種 prompt，就不是同一個對照組了。
 """
 
 import datetime as dt
 import statistics
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
-from rules_lawyer.generation import Answer, GenerationError, Generator
+from rules_lawyer.generation import (
+    Answer,
+    Context,
+    GenerationError,
+    Generator,
+    PassageError,
+    SourcePassage,
+    build_contexts,
+)
 
-from .evaluate import VARIANTS, config_hash, dataset_info
-from .schema import STATUSES, Dataset
+from .evaluate import VARIANTS, Retriever, config_hash, dataset_info
+from .schema import STATUSES, Dataset, Question
+from .scoring import Cutoff, ResultError, Retrieved, parse_results, truncate
+from .textlayer import TextLayerProvider, span_check
 
 # 輸出格式的版本；格式不相容時才改
 ANSWER_FORMAT = "rules-lawyer/answer-run@1"
 
-# 系統名稱：v0 是不檢索的閉卷作答
+# 參考文字的來源
+CLOSED_BOOK = "closed-book"
+TOP_K = "top-k"
+ORACLE = "oracle"
+CONTEXT_MODES = (CLOSED_BOOK, TOP_K, ORACLE)
+
+# 系統名稱（輸出檔名的開頭）：沒指定時依參考文字的來源決定
 SYSTEM_V0 = "v0-closed-book"
+SYSTEM_TOP_K = "top-k"
+SYSTEM_ORACLE = "oracle-passages"
+DEFAULT_SYSTEMS = {CLOSED_BOOK: SYSTEM_V0, TOP_K: SYSTEM_TOP_K, ORACLE: SYSTEM_ORACLE}
 
 DEFAULT_ANSWER_VARIANTS = ("clear",)
 DEFAULT_STATUSES = ("ready",)
@@ -43,12 +70,27 @@ class AnswerError(ValueError):
 
 @dataclass(frozen=True)
 class AnswerConfig:
-    """一次作答的設定。`to_json()` 加上生成器的 `describe()` 決定設定雜湊。"""
+    """一次作答的設定。`to_json()` 加上生成器的 `describe()` 決定設定雜湊。
 
-    system: str = SYSTEM_V0
+    - `contexts`：參考文字的來源，`closed-book`、`top-k` 或 `oracle`。
+    - `retriever`、`retriever_params`、`top_k`：只有 `top-k` 用，而且一定要給。
+      `retriever` 是檢索器的名稱（CLI 用 `模組:函式`），實際的函式另外傳給 `run_answers`。
+    - `text_layers`：文字層的名稱（CLI 用 `模組:函式`），`top-k` 與 `oracle` 一定要給。
+    - `system`：輸出的系統名稱；沒給就依 `contexts` 決定（見 `DEFAULT_SYSTEMS`）。
+
+    名稱與參數都列入設定雜湊；`closed-book` 的設定內容與加入 T29 之前相同，
+    既有的 v0 輸出雜湊不變。
+    """
+
+    system: str | None = None
     split: str = "dev"
     variants: tuple[str, ...] = DEFAULT_ANSWER_VARIANTS
     statuses: tuple[str, ...] = DEFAULT_STATUSES
+    contexts: str = CLOSED_BOOK
+    retriever: str | None = None
+    retriever_params: Mapping[str, Any] = field(default_factory=dict)
+    top_k: int | None = None
+    text_layers: str | None = None
 
     def __post_init__(self) -> None:
         unknown = [v for v in self.variants if v not in VARIANTS]
@@ -63,9 +105,43 @@ class AnswerConfig:
             raise AnswerError(
                 f"statuses 要是狀態的集合（{'、'.join(STATUSES)}）：{list(self.statuses)}"
             )
+        self._check_contexts()
+        if self.system is None:
+            object.__setattr__(self, "system", DEFAULT_SYSTEMS[self.contexts])
+
+    def _check_contexts(self) -> None:
+        mode = self.contexts
+        if mode not in CONTEXT_MODES:
+            raise AnswerError(
+                f"不支援的參考文字來源：{mode!r}（可用：{'、'.join(CONTEXT_MODES)}）"
+            )
+        uses_retriever = mode == TOP_K
+        if uses_retriever:
+            if not self.retriever:
+                raise AnswerError("top-k 要指定檢索器（retriever）")
+            k = self.top_k
+            if isinstance(k, bool) or not isinstance(k, int) or k < 1:
+                raise AnswerError(f"top-k 的 k 要是正整數：{k!r}")
+        else:
+            extra = [
+                name
+                for name, value in (
+                    ("retriever", self.retriever),
+                    ("retriever_params", self.retriever_params or None),
+                    ("top_k", self.top_k),
+                )
+                if value is not None
+            ]
+            if extra:
+                raise AnswerError(f"{mode} 不檢索，不能指定 {'、'.join(extra)}")
+        if mode == CLOSED_BOOK:
+            if self.text_layers is not None:
+                raise AnswerError("closed-book 不放參考文字，不能指定 text_layers")
+        elif not self.text_layers:
+            raise AnswerError(f"{mode} 要指定文字層（text_layers），才取得到段落原文")
 
     def to_json(self, generator: Mapping[str, Any]) -> dict[str, Any]:
-        return {
+        settings: dict[str, Any] = {
             "format": ANSWER_FORMAT,
             "system": self.system,
             "generator": dict(generator),
@@ -74,6 +150,17 @@ class AnswerConfig:
             # 排序：狀態的集合與指定順序無關，不該影響設定雜湊
             "statuses": sorted(self.statuses),
         }
+        if self.contexts == TOP_K:
+            settings["contexts"] = {
+                "mode": TOP_K,
+                "retriever": self.retriever,
+                "retriever_params": dict(self.retriever_params),
+                "k": self.top_k,
+                "text_layers": self.text_layers,
+            }
+        elif self.contexts == ORACLE:
+            settings["contexts"] = {"mode": ORACLE, "text_layers": self.text_layers}
+        return settings
 
 
 def check_generator(description: Mapping[str, Any]) -> dict[str, Any]:
@@ -102,6 +189,7 @@ def _answer_json(answer: Answer) -> dict[str, Any]:
         "completion_tokens": usage.completion_tokens,
         "latency_s": usage.latency_s,
         "usage_detail": dict(usage.detail),
+        "citations": [citation.marker for citation in answer.citations],
         "error": None,
     }
 
@@ -114,8 +202,87 @@ def _failed_json(error: GenerationError) -> dict[str, Any]:
         "completion_tokens": None,
         "latency_s": None,
         "usage_detail": {},
+        "citations": [],
         "error": str(error),
     }
+
+
+@dataclass(frozen=True)
+class _Slot:
+    """放進 prompt 的一段：原文位置，加上它從哪裡來（檢索的排名或第幾個必要段落）。"""
+
+    passage: SourcePassage
+    rank: int | None = None
+    tokens: int | None = None
+    evidence: int | None = None
+
+    def to_json(self, marker: int) -> dict[str, Any]:
+        return {
+            "marker": marker,
+            "doc": self.passage.doc,
+            "spans": [list(span) for span in self.passage.spans],
+            "rank": self.rank,
+            "tokens": self.tokens,
+            "evidence": self.evidence,
+        }
+
+
+def _text_lookup(text_layers: TextLayerProvider) -> Callable[[str], str | None]:
+    def text_of(doc: str) -> str | None:
+        layer = text_layers(doc)
+        return None if layer is None else layer.text
+
+    return text_of
+
+
+def _retrieved_slots(results: tuple[Retrieved, ...]) -> list[_Slot]:
+    return [
+        _Slot(
+            passage=SourcePassage(doc=r.doc, spans=r.spans),
+            rank=r.rank,
+            tokens=r.tokens,
+        )
+        for r in results
+    ]
+
+
+def _oracle_slots(
+    question: Question, text_layers: TextLayerProvider
+) -> list[_Slot] | str:
+    """必要段落的主要位置；放不進 prompt 時回傳不作答的原因。
+
+    位置有 `check` 時與文字層核對：對不上代表文字層不是標註時的版本，整次停下來。
+    """
+    if not question.evidence:
+        return "unanswerable"
+    primaries = [passage.primary for passage in question.evidence]
+    if any(not position.has_range for position in primaries):
+        return "no-range"
+    slots = []
+    for index, position in enumerate(primaries, start=1):
+        assert position.start is not None and position.end is not None
+        layer = text_layers(position.doc)
+        where = f"questions[{question.id}].evidence[#{index}]"
+        if layer is None:
+            raise AnswerError(f"{where}：取不到文件 {position.doc} 的文字層")
+        if position.end > len(layer.text):
+            raise AnswerError(f"{where}：範圍超出文字層長度 {len(layer.text)}")
+        if (
+            position.check is not None
+            and span_check(layer.text, position.start, position.end) != position.check
+        ):
+            raise AnswerError(
+                f"{where}：check 與文字層不符，文字層可能不是標註時的版本"
+            )
+        slots.append(
+            _Slot(
+                passage=SourcePassage(
+                    doc=position.doc, spans=((position.start, position.end),)
+                ),
+                evidence=index,
+            )
+        )
+    return slots
 
 
 def run_answers(
@@ -123,29 +290,52 @@ def run_answers(
     generator: Generator,
     config: AnswerConfig | None = None,
     *,
+    retrieve: Retriever | None = None,
+    text_layers: TextLayerProvider | None = None,
     now: Callable[[], dt.datetime] | None = None,
 ) -> dict[str, Any]:
-    """逐題閉卷作答，回傳可序列化成 JSON 的結果。
+    """逐題作答，回傳可序列化成 JSON 的結果。
 
-    `now` 只用來產生 `created_at`，測試可以傳入固定的時間。
+    - `retrieve`：`top-k` 用的檢索器（輸入查詢字串，回傳依排名排好的結果）。
+    - `text_layers`：`top-k` 與 `oracle` 取段落原文用的文字層。
+    - `now` 只用來產生 `created_at`，測試可以傳入固定的時間。
     """
     config = config or AnswerConfig()
+    if config.contexts == TOP_K and retrieve is None:
+        raise AnswerError("top-k 要傳入檢索器（retrieve）")
+    if config.contexts != CLOSED_BOOK and text_layers is None:
+        raise AnswerError(f"{config.contexts} 要傳入文字層（text_layers）")
     description = generator.describe()
     sampling = check_generator(description)
     settings = config.to_json(description)
     questions = dataset.select(split=config.split, statuses=config.statuses)
+    text_of = _text_lookup(text_layers) if text_layers is not None else None
 
     results: list[dict[str, Any]] = []
     skipped: list[dict[str, str]] = []
+    excluded: list[dict[str, str]] = []
     for question in questions:
+        oracle: list[_Slot] = []
+        if config.contexts == ORACLE:
+            assert text_layers is not None
+            found = _oracle_slots(question, text_layers)
+            if isinstance(found, str):
+                excluded.append({"id": question.id, "reason": found})
+                continue
+            oracle = found
         for variant in config.variants:
             text = getattr(question, VARIANTS[variant])
             if not text:
                 # 例如沒有英文版的題目：不計入，但列出來，題數才對得起來
                 skipped.append({"id": question.id, "variant": variant})
                 continue
+            slots = oracle
+            if config.contexts == TOP_K:
+                assert retrieve is not None and config.top_k is not None
+                slots = _retrieve_slots(retrieve, text, config.top_k, question.id)
+            contexts = _contexts(slots, text_of, question.id)
             try:
-                outcome = _answer_json(generator.generate(text))
+                outcome = _answer_json(generator.generate(text, contexts))
             except GenerationError as error:
                 outcome = _failed_json(error)
             results.append(
@@ -155,6 +345,10 @@ def run_answers(
                     "status": question.status,
                     "variant": variant,
                     "question": text,
+                    "contexts": [
+                        slot.to_json(marker)
+                        for marker, slot in enumerate(slots, start=1)
+                    ],
                     **outcome,
                 }
             )
@@ -170,13 +364,42 @@ def run_answers(
         "generator": dict(description),
         "config": settings,
         "config_hash": config_hash(settings),
-        "summary": _summarize(len(questions), results, skipped),
+        "summary": _summarize(len(questions), results, skipped, excluded),
         "results": results,
     }
 
 
+def _retrieve_slots(
+    retrieve: Retriever, query: str, k: int, question_id: str
+) -> list[_Slot]:
+    try:
+        ranked = parse_results(retrieve(query))
+    except ResultError as error:
+        raise AnswerError(
+            f"questions[{question_id}] 的檢索結果格式不對：{error}"
+        ) from error
+    return _retrieved_slots(truncate(ranked, Cutoff(k=k)))
+
+
+def _contexts(
+    slots: list[_Slot],
+    text_of: Callable[[str], str | None] | None,
+    question_id: str,
+) -> tuple[Context, ...]:
+    if not slots:
+        return ()
+    assert text_of is not None
+    try:
+        return build_contexts([slot.passage for slot in slots], text_of)
+    except PassageError as error:
+        raise AnswerError(f"questions[{question_id}]：{error}") from error
+
+
 def _summarize(
-    questions: int, results: list[dict[str, Any]], skipped: list[dict[str, str]]
+    questions: int,
+    results: list[dict[str, Any]],
+    skipped: list[dict[str, str]],
+    excluded: list[dict[str, str]],
 ) -> dict[str, Any]:
     ok = [r for r in results if r["error"] is None]
     latencies = [r["latency_s"] for r in ok]
@@ -193,6 +416,7 @@ def _summarize(
         "answers": len(ok),
         "errors": len(results) - len(ok),
         "skipped": skipped,
+        "excluded": excluded,
         "truncated": sum(1 for r in ok if r["finish_reason"] == "length"),
         "prompt_tokens": total("prompt_tokens"),
         "completion_tokens": total("completion_tokens"),
