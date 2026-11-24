@@ -147,6 +147,10 @@ report["summary"]["variants"]["clear"]["metrics"]["k=5"]["1.0"]["recall"]
 # 本機 Ollama（adapter 預設 qwen3:8b），跑 dev、ready 的題目的清楚版
 uv run python -m eval.harness answer eval/dataset/w40k.toml --adapter ollama
 
+# 雲端 adapter（Anthropic Messages API；需要 ANTHROPIC_API_KEY，會花錢）
+uv run python -m eval.harness answer eval/dataset/w40k.toml \
+    --adapter anthropic --model claude-opus-5-5
+
 # 用假 adapter 試跑（不需要 GPU 與推論服務）
 uv run python -m eval.harness answer tests/eval_harness/fixtures/example.toml \
     --adapter fake --out data/answers/example.json
@@ -164,11 +168,11 @@ uv run python -m eval.harness answer tests/eval_harness/fixtures/example.toml \
 | 參數 | 說明 |
 |---|---|
 | `path` | 評測集檔案（TOML） |
-| `--generator-config JSON檔` | 生成器設定（JSON 物件）。下面四個參數會覆蓋檔案裡的值 |
-| `--adapter` | adapter 名稱（`fake`、`ollama`）；預設 `ollama` |
-| `--model` | 模型名稱；沒給就用 adapter 的預設 |
-| `--temperature` | 取樣溫度；預設 `0.0` |
-| `--seed` | 亂數種子；預設 `0` |
+| `--generator-config JSON檔` | 生成器設定（JSON 物件）。下面四個參數會覆蓋檔案裡的值。指令列沒有對應參數的設定（例如 `anthropic` 的 `effort`、`max_tokens`）在這裡指定 |
+| `--adapter` | adapter 名稱（`anthropic`、`fake`、`ollama`）；預設 `ollama` |
+| `--model` | 模型名稱；沒給就用 adapter 的預設（`anthropic` 是 `claude-opus-5-5`） |
+| `--temperature` | 取樣溫度；預設 `0.0`。`anthropic` 不能給（見下方「雲端 adapter」） |
+| `--seed` | 亂數種子；預設 `0`。`anthropic` 不能給 |
 | `--split` | `dev`（預設）或 `test`。test 必須明確指定 |
 | `--variant` | 查詢版本 `clear`（預設）、`vague`、`en`，可重複。題目沒有該版本的文字時略過，列在 `summary.skipped` |
 | `--status` | 要跑的題目狀態，可重複；預設 `ready`。閉卷作答不需要位置，要先試跑 draft 的題目可以加 `--status draft` |
@@ -179,10 +183,23 @@ uv run python -m eval.harness answer tests/eval_harness/fixtures/example.toml \
 | `--text-layers 模組:函式` | 提供文字層的函式（同 `validate`、`sanity`）；`--retriever` 與 `--oracle` 時必填，閉卷時不能給 |
 | `--out` | 輸出檔案；沒給就寫到 `data/answers/<系統>_<評測集名稱>-<版本>_<split>_<設定雜湊前 12 碼>.json` |
 
-- **temperature 與 seed 一律固定**：指令列與設定檔都沒給時用預設值，並明確傳給 adapter。生成器的 `describe()["params"]` 沒有回報這兩個值時直接拒絕，一題都不問。
+- **temperature 與 seed 一律固定**：指令列與設定檔都沒給時用預設值，並明確傳給 adapter。生成器的 `describe()["params"]` 沒有回報這兩個值時直接拒絕，一題都不問。唯一的例外是宣告不支援自訂取樣的 adapter，見下方「雲端 adapter」。
 - 彙總印到 stderr。結束碼：`0` 全部答完；`1` 有題目生成失敗（輸出照寫，該題的 `error` 有訊息）；`2` 參數錯誤、評測集沒通過檢查、生成器設定不對、檢索結果格式不對、取不到文字層，或對照組的位置與文字層的 `check` 不符（文字層不是標註時的版本）。
 - **對照組不作答的題目**：沒有必要段落的題目（無答案題，`reason` 為 `unanswerable`），以及必要段落的主要位置沒有範圍的 draft 題（`no-range`），列在 `summary.excluded`，不交給生成器。改成閉卷作答會換成另一種 prompt，就不是同一個對照組了。
 - 輸出含模型的回答，可能帶出語料內容，**只能放 `data/`**；`experiments/` 只寫輸出的位置與設定雜湊。
+
+### 雲端 adapter：`anthropic`
+
+用官方 Anthropic Python SDK（`anthropic`，版本固定在 `pyproject.toml`）呼叫 Messages API，實作在 `src/rules_lawyer/generation/anthropic_api.py`。對照基準是 `claude-opus-5-5` 與 `claude-sonnet-5-5` 的閉卷回答（plan.md 決策 #10、3.4）。
+
+- **需要 `ANTHROPIC_API_KEY`**：憑證由 SDK 從環境變數讀取，程式不讀也不記錄。沒有憑證時每題都記成失敗（`error` 寫「找不到 Anthropic 的憑證」），結束碼 `1`。每次執行都會呼叫付費 API，先在 Console 設好支出上限。
+- **取樣的例外**：這兩個模型不接受 temperature、top_p、top_k（送了回 400），也沒有 seed，所以 adapter 不送這些參數。它在 `describe()` 宣告 `"custom_sampling": false`，runner 據此放行：輸出的 `sampling` 記成 `{"custom_sampling": false}`，實際送出的設定記在 `generator.params`（`effort`、`max_tokens`、`thinking`）。指令列不替它補 temperature 與 seed；明確給 `--temperature`、`--seed`，或設定檔裡有 `temperature`、`top_p`、`top_k`、`seed` 時直接拒絕（結束碼 `2`），不建立生成器，也不送出請求。fake 與 ollama 照舊必須回報固定的 temperature 與 seed。
+- **effort 與 max_tokens**：effort 預設 `high`，以 `output_config.effort` 明確送出（Opus 5.5 的 API 預設是 `medium`，不送就不是對照基準要的設定）；max_tokens 預設 `16000`，thinking 的 token 也算在裡面，不用 streaming。兩者都用 `--generator-config` 指定，沒有指令列參數，例如 `{"effort": "medium", "max_tokens": 8000}`；effort 可用 `low`、`medium`、`high`、`xhigh`、`max`。
+- thinking 一律送 `{"type": "adaptive"}`（這兩個模型不能關）。thinking 的摘要不存，只把 token 數記在 `usage_detail.thinking_tokens`，它已算在 `completion_tokens` 裡。system 提示放在請求頂層的 `system`，`messages` 只有 user 一則。
+- **拒答**：`stop_reason` 為 `refusal` 時照樣記成一筆回答（`error` 是 `null`，算在 `summary.answers`，不算失敗），`finish_reason` 是 `refusal`，`answer` 是模型實際回的文字（可能是空字串），拒答的類別與說明記在 `usage_detail.refusal_category`、`refusal_explanation`。stderr 的彙總另印一行「拒答 N 題」（沒有拒答就不印）。不啟用 fallback：評測量的是指定的模型。
+- **到達 max_tokens**：`finish_reason` 記成 `length`（和 Ollama 的 `done_reason` 相同），算進 `summary.truncated`（彙總的「到達生成上限」）。
+- `prompt_tokens` 是 `input_tokens` 加上快取寫入與讀取的 token（這個 adapter 不設 `cache_control`，後兩者通常是 0，細項在 `usage_detail`）；`completion_tokens` 是 `output_tokens`（含 thinking）。成本用這兩個數字乘單價計算。`latency_s` 是雲端 API 的牆鐘時間（含 SDK 的重試），和本機 GPU 的延遲不是同一種條件。
+- API 錯誤（連線、逾時、4xx、5xx）在 SDK 重試後仍失敗時，該題記成失敗，其餘照跑。
 
 輸出（JSON，`format` 為 `rules-lawyer/answer-run@1`）：
 
@@ -191,7 +208,7 @@ uv run python -m eval.harness answer tests/eval_harness/fixtures/example.toml \
 | `created_at` | 執行時間（UTC） |
 | `system` | `v0-closed-book`、`top-k` 或 `oracle-passages`（見上表） |
 | `dataset` | 評測集的 `name`、`version`、`schema`、`sha256`、`split` |
-| `model`、`sampling` | model ID，以及 `temperature`、`seed` |
+| `model`、`sampling` | model ID，以及 `temperature`、`seed`；不支援自訂取樣的 adapter 是 `{"custom_sampling": false}` |
 | `generator` | 生成器的 `describe()`：adapter、model、全部參數、prompt 版本 |
 | `config`、`config_hash` | 這次執行的設定（系統、生成器、split、查詢版本、狀態；簡易生成與對照組另有 `contexts`：來源、檢索器與參數、k、文字層）與它的 sha256。閉卷的設定內容與 T29 之前相同，雜湊不變 |
 | `summary` | 題數、回答數、失敗數、略過的題目（`skipped`）、對照組不作答的題目（`excluded`）、到達生成上限的題數、token 總數、延遲（總和、平均、中位數、最大） |

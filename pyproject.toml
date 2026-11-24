@@ -14,6 +14,9 @@ dependencies = [
   # pgvector 的連線（T28 起由 retrieval 使用）。binary 版自帶 libpq，不必在系統安裝。
   # 向量以 pgvector 的文字格式傳入，不另外依賴 pgvector-python。
   "psycopg[binary]==3.3.9",
+  # 雲端生成 adapter（T37 起，rules_lawyer.generation.anthropic_api）。官方 SDK，版本固定；
+  # 2026-11-24 查證為 PyPI 最新版。這版的 messages.create 已沒有 temperature、top_p、top_k 參數。
+  "anthropic==2.13.0",
 ]
 
 [dependency-groups]

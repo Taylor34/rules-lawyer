@@ -48,7 +48,7 @@ def _parser() -> argparse.ArgumentParser:
     )
     p.add_argument("question", help="問題")
     p.add_argument("--config", type=Path, help="生成器設定的 JSON 檔")
-    p.add_argument("--adapter", help="adapter 名稱（fake、ollama）")
+    p.add_argument("--adapter", help="adapter 名稱（anthropic、fake、ollama）")
     p.add_argument("--model", help="模型名稱")
     p.add_argument(
         "--context",

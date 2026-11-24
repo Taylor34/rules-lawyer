@@ -20,7 +20,7 @@ from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Any
 
-from rules_lawyer.generation import create_generator
+from rules_lawyer.generation import create_generator, supports_custom_sampling
 
 from .answer import (
     CLOSED_BOOK,
@@ -186,7 +186,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         description="用評測集的題目呼叫生成器，輸出逐題的回答、放進 prompt 的段落"
         "（文件 ID 與範圍）、model ID、參數、評測集版本、延遲與 token 數（JSON）。"
         "預設不附任何參考文字（v0）；--retriever 加 --top-k 放檢索的前 k 名，"
-        "--oracle 放該題必要段落的主要位置。temperature 與 seed 一律固定並記進輸出。",
+        "--oracle 放該題必要段落的主要位置。temperature 與 seed 一律固定並記進輸出；"
+        "不支援自訂取樣的 adapter（anthropic）不送取樣參數，明確給 --temperature 或 --seed 時拒絕。",
     )
     answer.add_argument("path", type=Path, help="評測集檔案（TOML）")
     answer.add_argument(
@@ -194,18 +195,24 @@ def main(argv: Sequence[str] | None = None) -> int:
         type=Path,
         metavar="JSON檔",
         help="生成器設定（格式見 rules_lawyer.generation.registry）；"
-        "指令列的 --adapter、--model、--temperature、--seed 會覆蓋檔案裡的值",
+        "指令列的 --adapter、--model、--temperature、--seed 會覆蓋檔案裡的值。"
+        "anthropic 的 effort、max_tokens 在這裡指定",
     )
     answer.add_argument(
-        "--adapter", help=f"adapter 名稱（fake、ollama）；預設 {DEFAULT_ADAPTER}"
+        "--adapter",
+        help=f"adapter 名稱（anthropic、fake、ollama）；預設 {DEFAULT_ADAPTER}",
     )
     answer.add_argument("--model", help="模型名稱；沒給就用 adapter 的預設")
     answer.add_argument(
         "--temperature",
         type=float,
-        help=f"取樣溫度；預設 {DEFAULT_TEMPERATURE}",
+        help=f"取樣溫度；預設 {DEFAULT_TEMPERATURE}。不支援自訂取樣的 adapter 不能給",
     )
-    answer.add_argument("--seed", type=int, help=f"亂數種子；預設 {DEFAULT_SEED}")
+    answer.add_argument(
+        "--seed",
+        type=int,
+        help=f"亂數種子；預設 {DEFAULT_SEED}。不支援自訂取樣的 adapter 不能給",
+    )
     answer.add_argument(
         "--split",
         choices=("dev", "test"),
@@ -436,8 +443,16 @@ def _run_compare(args: argparse.Namespace) -> int:
     return EXIT_OK
 
 
+# 不支援自訂取樣的 adapter 不能指定的參數（指令列或設定檔）
+_SAMPLING_KEYS = ("temperature", "top_p", "top_k", "seed")
+
+
 def _generator_config(args: argparse.Namespace) -> dict[str, Any]:
-    """組出生成器設定：檔案 < 指令列；temperature 與 seed 一定會有明確的值。"""
+    """組出生成器設定：檔案 < 指令列；temperature 與 seed 一定會有明確的值。
+
+    例外：不支援自訂取樣的 adapter（例如 anthropic）不補 temperature 與 seed；
+    指令列或設定檔明確給了取樣參數就拒絕，不建立生成器，也就不會送出請求。
+    """
     config: dict[str, Any] = {}
     if args.generator_config:
         try:
@@ -453,6 +468,16 @@ def _generator_config(args: argparse.Namespace) -> dict[str, Any]:
         if value is not None:
             config[key] = value
     config.setdefault("adapter", DEFAULT_ADAPTER)
+    name = config["adapter"]
+    if not isinstance(name, str) or not supports_custom_sampling(name):
+        # 未知的 adapter 交給 create_generator 回報；這裡只處理不支援自訂取樣的
+        given = [key for key in _SAMPLING_KEYS if key in config]
+        if isinstance(name, str) and given:
+            raise _UsageError(
+                f"adapter {name} 不支援自訂取樣（模型不接受 temperature 等參數），"
+                f"不能指定 {'、'.join(given)}"
+            )
+        return config
     config.setdefault("temperature", DEFAULT_TEMPERATURE)
     config.setdefault("seed", DEFAULT_SEED)
     return config
@@ -525,11 +550,20 @@ def _print_answer_summary(report: dict[str, Any]) -> None:
         f"sha256 {dataset['sha256'][:12]}…）設定雜湊 {report['config_hash'][:12]}…",
         file=err,
     )
-    print(
-        f"系統：{report['system']}，model {report['model']}，"
-        f"temperature {sampling['temperature']}，seed {sampling['seed']}",
-        file=err,
-    )
+    if sampling.get("custom_sampling") is False:
+        params = report["generator"].get("params", {})
+        shown = "，".join(f"{key} {value}" for key, value in params.items())
+        print(
+            f"系統：{report['system']}，model {report['model']}，"
+            f"不支援自訂取樣（未送 temperature、seed）；{shown}",
+            file=err,
+        )
+    else:
+        print(
+            f"系統：{report['system']}，model {report['model']}，"
+            f"temperature {sampling['temperature']}，seed {sampling['seed']}",
+            file=err,
+        )
     contexts = report["config"].get("contexts")
     if contexts is None:
         print("參考文字：無（閉卷）", file=err)
@@ -546,6 +580,15 @@ def _print_answer_summary(report: dict[str, Any]) -> None:
         f"不作答 {len(summary['excluded'])}，到達生成上限 {summary['truncated']}",
         file=err,
     )
+    # 拒答（finish_reason 為 refusal，雲端 adapter 才有）算回答、不算失敗；有才印，
+    # summary 的欄位不變，fake 與 ollama 的輸出格式也就不變
+    refusals = [r for r in report["results"] if r["finish_reason"] == "refusal"]
+    if refusals:
+        print(
+            f"拒答 {len(refusals)} 題（算在回答裡）："
+            + "、".join(f"{r['id']}（{r['variant']}）" for r in refusals),
+            file=err,
+        )
     if summary["questions"] == 0:
         print(
             "沒有符合條件的題目：預設只跑 ready 的題目，"

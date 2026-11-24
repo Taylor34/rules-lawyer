@@ -9,16 +9,18 @@
 指令列（手動試一題）：`python -m rules_lawyer.generation --help`。
 """
 
+from .anthropic_api import AnthropicGenerator
 from .base import Answer, Citation, Context, GenerationError, Generator, Usage
 from .fake import FakeGenerator
 from .ollama import OllamaGenerator
 from .passages import PassageError, SourcePassage, TextLookup, build_contexts
 from .prompt import PROMPT_VERSION
-from .registry import ADAPTERS, create_generator
+from .registry import ADAPTERS, create_generator, supports_custom_sampling
 
 __all__ = [
     "ADAPTERS",
     "PROMPT_VERSION",
+    "AnthropicGenerator",
     "Answer",
     "Citation",
     "Context",
@@ -32,4 +34,5 @@ __all__ = [
     "Usage",
     "build_contexts",
     "create_generator",
+    "supports_custom_sampling",
 ]

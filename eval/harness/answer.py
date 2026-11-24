@@ -12,6 +12,10 @@
   `rules_lawyer.generation.passages`。輸出只記段落的位置（文件 ID 與範圍），不記原文。
 - **temperature 與 seed 必須固定**：`describe()["params"]` 沒有回報這兩個值的生成器
   一律拒絕（`AnswerError`），避免留下一份說不出取樣設定的回答。
+  例外是**宣告不支援自訂取樣**的生成器（`describe()["custom_sampling"]` 是 `False`，
+  例如雲端的 `anthropic` adapter：模型不接受 temperature 等參數）：放行，輸出的 `sampling`
+  記成 `{"custom_sampling": false}`，實際送出的設定在 `generator.params`。宣告了卻又在
+  `params` 回報取樣參數的生成器自相矛盾，一樣拒絕。
 - 預設只跑 dev、只跑 `ready` 的題目；test 必須明確指定（ADR-0001 第 6 節）。
 - 輸出含模型的回答，一律放 `data/`（不進版控）；`experiments/` 只寫位置與設定雜湊。
 - 輸出不含參考答案與判定要點：T20 的評分另外對照評測集。
@@ -62,6 +66,8 @@ DEFAULT_STATUSES = ("ready",)
 
 # 生成器一定要回報的取樣參數
 REQUIRED_PARAMS = ("temperature", "seed")
+# 宣告不支援自訂取樣的生成器，params 裡不該出現的參數
+SAMPLING_PARAMS = ("temperature", "top_p", "top_k", "seed")
 
 
 class AnswerError(ValueError):
@@ -164,13 +170,25 @@ class AnswerConfig:
 
 
 def check_generator(description: Mapping[str, Any]) -> dict[str, Any]:
-    """確認生成器回報了 model 與固定的 temperature、seed，回傳這兩個取樣參數。"""
+    """確認生成器回報了 model 與固定的 temperature、seed，回傳輸出的 `sampling` 欄位。
+
+    一般的生成器回傳 `{"temperature": …, "seed": …}`；宣告不支援自訂取樣
+    （`custom_sampling` 是 `False`）的生成器回傳 `{"custom_sampling": False}`。
+    """
     model = description.get("model")
     if not isinstance(model, str) or not model:
         raise AnswerError("生成器的 describe() 沒有回報 model")
     params = description.get("params")
     if not isinstance(params, Mapping):
         raise AnswerError("生成器的 describe() 沒有回報 params")
+    if description.get("custom_sampling") is False:
+        reported = [key for key in SAMPLING_PARAMS if key in params]
+        if reported:
+            raise AnswerError(
+                "生成器宣告不支援自訂取樣，params 卻有 "
+                f"{'、'.join(reported)}：describe() 要回報實際送出的設定"
+            )
+        return {"custom_sampling": False}
     missing = [key for key in REQUIRED_PARAMS if params.get(key) is None]
     if missing:
         raise AnswerError(
