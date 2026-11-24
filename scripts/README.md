@@ -695,7 +695,7 @@ uv run --group model python -m eval.harness score eval/dataset/w40k.toml \
 
 只讀取文字層與索引表，不寫入。同一份文字層、同一個索引，檢索結果相同（BM25 與 pgvector 精確搜尋同分時都依 chunk 的順序排），所以 `score` 重跑的輸出逐字相同。
 
-`dense`、`sparse` 在第一次查詢前檢查索引表的 COMMENT（`build_vector_index.py` 寫入）：切塊器、上限、embedding 的模型與 `max_length` 要和這次相同，表的筆數要和記錄的 chunk 數相同；不符時丟出 `RuntimeError`，harness 以結束碼 `2` 結束。
+`dense`、`sparse` 在第一次查詢前檢查索引表的 COMMENT（`build_vector_index.py` 寫入）：切塊器、上限、embedding 的模型與 `max_length` 要和這次相同，表的筆數要和記錄的 chunk 數相同；不符時丟出 `RuntimeError`；harness 沒有接住這個例外，會印出 traceback、以結束碼 `1` 結束。
 
 ### 輸出說明
 
