@@ -5,6 +5,8 @@
     uv run python -m eval.harness sanity <評測集檔案> --retriever 模組:函式 --text-layers 模組:函式
     uv run python -m eval.harness compare <A.json> <B.json> --k 5
     uv run python -m eval.harness answer <評測集檔案> --adapter ollama
+    uv run python -m eval.harness answer <評測集檔案> --retriever 模組:函式 --top-k 5 --text-layers 模組:函式
+    uv run python -m eval.harness answer <評測集檔案> --oracle --text-layers 模組:函式
 
 用法與結束碼見 README.md。
 """
@@ -21,8 +23,11 @@ from typing import Any
 from rules_lawyer.generation import create_generator
 
 from .answer import (
+    CLOSED_BOOK,
     DEFAULT_ANSWER_VARIANTS,
     DEFAULT_STATUSES,
+    ORACLE,
+    TOP_K,
     AnswerConfig,
     AnswerError,
     default_out_name,
@@ -177,10 +182,11 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     answer = commands.add_parser(
         "answer",
-        help="不檢索直接作答（v0 baseline），輸出逐題回答 JSON",
-        description="用評測集的題目呼叫生成器，不附任何參考文字，輸出逐題的回答、"
-        "model ID、參數、評測集版本、延遲與 token 數（JSON）。"
-        "temperature 與 seed 一律固定並記進輸出。",
+        help="作答：閉卷（v0）、檢索前 k 名、或正確段落對照組，輸出逐題回答 JSON",
+        description="用評測集的題目呼叫生成器，輸出逐題的回答、放進 prompt 的段落"
+        "（文件 ID 與範圍）、model ID、參數、評測集版本、延遲與 token 數（JSON）。"
+        "預設不附任何參考文字（v0）；--retriever 加 --top-k 放檢索的前 k 名，"
+        "--oracle 放該題必要段落的主要位置。temperature 與 seed 一律固定並記進輸出。",
     )
     answer.add_argument("path", type=Path, help="評測集檔案（TOML）")
     answer.add_argument(
@@ -217,6 +223,35 @@ def main(argv: Sequence[str] | None = None) -> int:
         action="append",
         choices=STATUSES,
         help=f"要跑的題目狀態，可重複；預設 {' '.join(DEFAULT_STATUSES)}",
+    )
+    source = answer.add_mutually_exclusive_group()
+    source.add_argument(
+        "--retriever",
+        metavar="模組:函式",
+        help="檢索器（介面同 score）；給了就把前 --top-k 名結果的原文放進 prompt",
+    )
+    source.add_argument(
+        "--oracle",
+        action="store_true",
+        help="正確段落對照組：不檢索，放該題每個必要段落的主要位置；"
+        "沒有必要段落的題目不作答，列在 summary.excluded",
+    )
+    answer.add_argument(
+        "--retriever-params",
+        metavar="JSON",
+        help="傳給檢索器的關鍵字參數（JSON 物件），會列入設定雜湊；只能和 --retriever 一起用",
+    )
+    answer.add_argument(
+        "--top-k",
+        type=_positive_int,
+        metavar="K",
+        help="放進 prompt 的檢索結果數；--retriever 時必填",
+    )
+    answer.add_argument(
+        "--text-layers",
+        metavar="模組:函式",
+        help="提供文字層的函式，用來取出段落原文；--retriever 與 --oracle 時必填。"
+        "真實語料用 scripts.text_layers:provider",
     )
     answer.add_argument(
         "--out",
@@ -427,18 +462,50 @@ def _run_answer(args: argparse.Namespace) -> int:
     try:
         dataset = load_dataset(args.path)
         generator = create_generator(_generator_config(args))
+        mode = TOP_K if args.retriever else ORACLE if args.oracle else CLOSED_BOOK
+        if args.retriever_params and mode != TOP_K:
+            raise _UsageError("--retriever-params 只能和 --retriever 一起用")
+        if args.top_k is not None and mode != TOP_K:
+            raise _UsageError("--top-k 只能和 --retriever 一起用")
+        if mode == TOP_K and args.top_k is None:
+            raise _UsageError("--retriever 要同時給 --top-k")
+        if mode != CLOSED_BOOK and not args.text_layers:
+            raise _UsageError("--retriever 與 --oracle 要同時給 --text-layers")
+        if mode == CLOSED_BOOK and args.text_layers:
+            raise _UsageError("--text-layers 只能和 --retriever 或 --oracle 一起用")
+        params = _parse_params(args.retriever_params)
+        retrieve = None
+        if mode == TOP_K:
+            retrieve = _load_callable(args.retriever, "--retriever")
+            if params:
+                retrieve = functools.partial(retrieve, **params)
+        provider = _load_provider(args.text_layers) if args.text_layers else None
         config = AnswerConfig(
             split=args.split,
             variants=tuple(dict.fromkeys(args.variant or DEFAULT_ANSWER_VARIANTS)),
             statuses=tuple(dict.fromkeys(args.status or DEFAULT_STATUSES)),
+            contexts=mode,
+            retriever=args.retriever,
+            retriever_params=params,
+            top_k=args.top_k,
+            text_layers=args.text_layers,
         )
         if args.split == "test":
             print(
                 "注意：這次跑的是 test split。依 ADR-0001 第 6 節，請把這次執行記進實驗紀錄。",
                 file=sys.stderr,
             )
-        report = run_answers(dataset, generator, config)
-    except (_UsageError, OSError, DatasetError, AnswerError, ValueError) as error:
+        report = run_answers(
+            dataset, generator, config, retrieve=retrieve, text_layers=provider
+        )
+    except (
+        _UsageError,
+        OSError,
+        DatasetError,
+        AnswerError,
+        ResultError,
+        ValueError,
+    ) as error:
         print(f"無法作答：{error}", file=sys.stderr)
         return EXIT_USAGE
 
@@ -463,10 +530,20 @@ def _print_answer_summary(report: dict[str, Any]) -> None:
         f"temperature {sampling['temperature']}，seed {sampling['seed']}",
         file=err,
     )
+    contexts = report["config"].get("contexts")
+    if contexts is None:
+        print("參考文字：無（閉卷）", file=err)
+    elif contexts["mode"] == TOP_K:
+        print(
+            f"參考文字：檢索器 {contexts['retriever']} 的前 {contexts['k']} 名",
+            file=err,
+        )
+    else:
+        print("參考文字：必要段落的主要位置（正確段落對照組）", file=err)
     print(
         f"題數：{summary['questions']}，回答 {summary['answers']}，"
         f"失敗 {summary['errors']}，略過 {len(summary['skipped'])}，"
-        f"到達生成上限 {summary['truncated']}",
+        f"不作答 {len(summary['excluded'])}，到達生成上限 {summary['truncated']}",
         file=err,
     )
     if summary["questions"] == 0:

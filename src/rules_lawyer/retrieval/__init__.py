@@ -3,12 +3,23 @@
 目前有：
 
 - `embedding.py`：bge-m3 的 dense 與 sparse 向量（`BgeM3Embedder`），以及兩者的打分數學。
+- `bm25.py`：BM25（包裝 bm25s，T21 的選定）：斷詞、索引（`BM25Index`）與 chunk 檢索器（`BM25Retriever`）。
 - `pgvector.py`：把 chunk 的 dense（`vector`）與 sparse（`sparsevec`）向量存進 pgvector，
   以精確搜尋檢索（`PgVectorIndex`），以及 chunk 檢索器（`PgVectorRetriever`）。
 
 依賴方向：retrieval 不得 import mcp_server（見 CLAUDE.md）。
 """
 
+from .bm25 import (
+    DEFAULT_STOPWORDS,
+    DEFAULT_TOKEN_PATTERN,
+    DEFAULT_TOP_K,
+    BM25Config,
+    BM25Index,
+    BM25Retriever,
+    ChunkLike,
+    tokenize,
+)
 from .embedding import (
     DEFAULT_MAX_TOKENS_PER_BATCH,
     MODEL_MAX_LENGTH,
@@ -39,6 +50,14 @@ from .pgvector import (
 )
 
 __all__ = [
+    "DEFAULT_STOPWORDS",
+    "DEFAULT_TOKEN_PATTERN",
+    "DEFAULT_TOP_K",
+    "BM25Config",
+    "BM25Index",
+    "BM25Retriever",
+    "ChunkLike",
+    "tokenize",
     "DEFAULT_MAX_TOKENS_PER_BATCH",
     "MODEL_MAX_LENGTH",
     "BgeM3Embedder",
