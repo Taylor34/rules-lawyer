@@ -8,6 +8,9 @@ dependencies = [
   "pymupdf==2.1",
   # retrieval 的向量運算（T27 起）。模型本身（FlagEmbedding、torch）不放進主依賴，放在 dependency group「model」
   "numpy>=2.5",
+  # BM25（T21 選定，T26 起由 retrieval 使用）。版本固定，並與 tests/golden/bm25.json 記錄的版本一致；
+  # 升級時要重跑 notebooks/bm25.ipynb 重產 golden。選型見 experiments/2026-11-24-bm25-selection/
+  "bm25s==0.3.16",
 ]
 
 [dependency-groups]
