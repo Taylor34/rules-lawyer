@@ -37,13 +37,19 @@ build-backend = "uv_build"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-addopts = ["--import-mode=importlib"]
+# 預設不選 corpus 測試（要讀 data/ 的真實語料、跑數分鐘）；指令列另給 -m corpus 時會取代這個 -m。
+addopts = ["--import-mode=importlib", "-m", "not corpus"]
 # 評測框架放在 eval/harness/，不在 src/ 的套件內；把 repo 根目錄加進 sys.path，
 # 測試才能 import eval.harness（指令列用 python -m 時，目前目錄本來就在 sys.path）。
 pythonpath = ["."]
 # model：需要 FlagEmbedding 與 GPU 的模型整合測試，只在本機跑（CI 沒裝 FlagEmbedding，會自動 skip）。
 # 本機：uv run --group model pytest -m model
-markers = ["model: 需要模型與 GPU 的整合測試，只在本機跑"]
+# corpus：需要 data/ 的真實文字層（與 tokenizer）的檢查，只在本機跑。
+# 本機：uv run --group model pytest -m corpus
+markers = [
+  "model: 需要模型與 GPU 的整合測試，只在本機跑",
+  "corpus: 需要 data/ 真實語料的檢查，只在本機跑，預設不選",
+]
 
 [tool.ruff]
 target-version = "py314"
