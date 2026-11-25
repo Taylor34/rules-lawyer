@@ -1,6 +1,6 @@
 """生成器的共同介面：`generate(question, contexts) -> Answer`。
 
-每個 adapter（本機 Ollama、測試用的假 adapter，之後的雲端 adapter）都實作
+每個 adapter（本機 Ollama、雲端 Anthropic、測試用的假 adapter）都實作
 `Generator` 這個 Protocol，呼叫端只依賴這裡的型別，換模型只改設定
 （見 `registry.create_generator`）。
 
@@ -57,7 +57,8 @@ class Answer:
     text: str
     citations: tuple[Citation, ...]
     usage: Usage
-    # 停止原因，例如 "stop"（自然結束）、"length"（到達生成上限，回答可能不完整）。
+    # 停止原因，例如 "stop"（自然結束）、"length"（到達生成上限，回答可能不完整）、
+    # "refusal"（雲端模型拒答；仍是一筆回答，不是生成失敗）。
     finish_reason: str | None = None
 
 
