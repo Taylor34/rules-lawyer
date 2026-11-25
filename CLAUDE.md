@@ -65,6 +65,26 @@ data/            語料與衍生資料，不進版控
   - 模型推論需設定 `max_length` 等上限，避免長文本撐爆 VRAM。
   - 新增需要 GPU 的元件時，先說明 VRAM 預算。
 
+## 雲端 API（Anthropic）
+
+rules-lawyer 的程式透過官方 `anthropic` SDK 呼叫雲端模型（`--adapter anthropic`），依 token 計費。Claude Code 自己走訂閱，兩種花費要分開。
+
+- API key 放在 repo 外的 `~/.config/rules-lawyer/anthropic.key`（權限 600，檔案內容只有 key 一行）。不放 `.env`、不進版控、不寫進 shell 設定檔。
+- 不得 `export ANTHROPIC_API_KEY`。
+  - 原因：環境變數裡有它時，Claude Code 與 pipeline 的 `claude -p` 會改用這把 key 計費，而且 `claude -p` 不會先詢問。
+- 要呼叫 API 時，只在那一個指令前面帶 key，讓 key 只存在於那一個程序：
+
+  ```sh
+  ANTHROPIC_API_KEY="$(cat ~/.config/rules-lawyer/anthropic.key)" uv run python -m eval.harness answer <評測集> --adapter anthropic --model <model ID>
+  ```
+
+  - 程式只從環境變數讀 key（由 SDK 解析），不讀 `.env`。沒有 key 時每題記成失敗，不會送出請求。
+- 會呼叫付費 API 的指令，使用者明確要求才執行。執行前說明預估花費，執行後回報實際的 token 數與成本。
+- 不得把 key 的內容印出來，也不得寫進 log、評論、commit 或對話。檢查格式時只看長度與開頭幾個字。
+- pipeline（handler、verifier）不讀這個 key 檔。任務卡上要呼叫付費 API 的驗收條件，回報「需要人處理」，不要自行取得或設定 key。
+- 檔案權限 600 只擋其他 OS 使用者。Claude Code 與 pipeline 都以同一個使用者執行，技術上讀得到這個檔；不讀它靠的是上面的規則，不是檔案權限。花費的硬上限是 Console 的支出上限。
+- 成本用輸出的 token 數乘單價計算，單價與查證日期寫進實驗紀錄（量法見 `docs/plan.md` 3.4）。
+
 ## Git 工作流程
 
 - `main`：穩定版本，只從 `develop` 合併。
