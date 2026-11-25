@@ -95,7 +95,7 @@ FAIL 時任務會退回 To Do。若仍指派給 bot，handler 會接手改掉人
 | 7 | 執行環境 | 全部放在 WSL：repo 放在 WSL 的檔案系統內（不放 `/mnt/c/`）；人與 pipeline 各用一份 clone |
 | 8 | bot 的 git 身分 | bot 有自己的 GitHub 帳號 Spark-of-Taylor（rules-lawyer 的 write collaborator），pipeline 專用。pipeline 那份 clone 設 repo 層級的 `user.name`／`user.email`（該帳號的 noreply email），push 與 PR 都用 bot 帳號。token 用 classic token（`repo`、`workflow`），因為 fine-grained token 不支援 collaborator 的 repo（2026-11-11 修訂） |
 | 9 | pipeline 原始碼 | 不放 git 公開，面試時展示與討論；用 rules-lawyer 專案 demo，確認不含前公司的內部細節 |
-| 10 | 要證明什麼、跟誰比 | **最重要的是證明 RAG 比直接問目前的 LLM 更快、更省、更準**，其他細節（例如評測集的配額）都是暫定、可以調整。對照基準是 Claude Opus 5.5（`claude-opus-5-5`）、effort high、閉卷作答。RAG 這一邊用小模型加檢索，共兩組：本機 qwen3:8b（主線，先跑通），以及 Claude Sonnet 5.5（`claude-sonnet-5-5`），後者讓成本能用同一家的 token 單價直接比。雲端這一組選 Sonnet 而不是 Haiku：選答案需要一定的推理能力，而極小模型那一端已經有本機 qwen3:8b。量法見 3.4（2026-11-24 決定） |
+| 10 | 要量什麼、跟誰比 | **最重要的是量出 RAG 在哪些條件下比直接問目前的 LLM 更快、更省、更準**，不預設三項都成立；其他細節（例如評測集的配額）都是暫定、可以調整。三項各有成立的條件：「更準」要看模型是不是已經知道答案；「更快、更省」要靠檢索換成較小的模型，因為檢索本身會多出檢索時間與 input token。量出來不成立的項目照實寫，主軸改為「可引用、可稽核、版本可控」（見 3.4 與第 8 節）。對照基準是 Claude Opus 5.5（`claude-opus-5-5`）、effort high、閉卷作答。RAG 這一邊用小模型加檢索，共兩組：本機 qwen3:8b（主線，先跑通），以及 Claude Sonnet 5.5（`claude-sonnet-5-5`），後者讓成本能用同一家的 token 單價直接比。雲端這一組選 Sonnet 而不是 Haiku：選答案需要一定的推理能力，而極小模型那一端已經有本機 qwen3:8b。量法見 3.4（2026-11-24 決定；2026-11-25 修訂措辭，比較對象與量法不變） |
 
 ### 3.1 保留彈性的設計
 
@@ -416,4 +416,5 @@ T44 的故障範例：修改測試讓它通過、把 golden 輸出寫死、修�
 | 對照基準 | 新增決策 #10 與 3.4：要證明 RAG 比直接問目前的 LLM 更快、更省、更準；基準是 Opus 5.5 effort high 閉卷，RAG 這邊是本機 qwen3:8b 與 Sonnet 5.5 加檢索；3.3 補上雲端模型不能固定 temperature 的例外（2026-11-24） |
 | D7–10 細化 | T32–T45 的任務卡與驗收條件提前寫進 Asana，D7–10 的表加上前置欄；T41 不執行 test，改由 T43 執行唯一的一次；T37 的 Sonnet 5.5 用 effort high、不啟用 fallback、runner 對不支援自訂取樣的 adapter 放行；T40 用 Sonnet 5.5；Asana 免費方案不能新增 dependency（2026-11-24） |
 | 切塊實驗 | 兩種策略定為依行裝箱（T24）與結構切塊（T25），結構切塊是主線、依行裝箱是對照組；T25 重用 T24 的裝箱程式，前置加上 T24。設計見 `experiments/2026-11-24-chunking/README.md`（2026-11-24） |
+| 決策 #10 措辭 | 「證明 RAG 更快、更省、更準」改為「量出 RAG 在哪些條件下更快、更省、更準」，不預設結論，並寫明三項各自成立的條件；對照基準、三組設定與 3.4 的量法都不變（2026-11-25） |
 | 其他 | 技術選型由人決定；人寫的程式依 2.4 驗收；GPU 規則；語料外洩防護；任務表加工時欄；1 週 demo 正式日期改為 D6 |
