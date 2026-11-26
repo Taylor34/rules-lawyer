@@ -347,3 +347,7 @@ PYTHONPATH=. uv run --group model python experiments/2026-11-24-v1-v2/report.py
 - dev 可計分 18 題、42 個必要段落，偏向 11th Core Rules（34 個）。datasheet 的段落只有 7 個（5 題），Rules Updates 只有 1 個。
 - 只跑一次；dense、sparse 的 embedding 是 GPU 的 fp16 推論。
 - 回答沒有評分。
+
+## 8. 補充分析（T30，2026-11-26）
+
+寫 ADR-0002、ADR-0003 時補的個案與段落層級分析放在 [supplement.md](supplement.md)，表格由 [supplement.py](supplement.py) 產生。它只讀第 6 節第 2 步的 score 輸出，沒有重跑檢索。
