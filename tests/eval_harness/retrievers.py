@@ -7,15 +7,28 @@ token 數用空白分隔的字數代替。
 - `reversed_lexical`：`lexical` 的排名倒過來，用來讓健全性檢查不合格。
 - `only_card`：只回傳數據卡，用來製造與 `lexical` 勝負不同的題目。
 - `broken`：rank 從 2 開始，用來測試格式錯誤。
+- `hybrid`：以 `lexical` 當詞彙那一路、`reversed_lexical` 當向量那一路組成的
+  `rules_lawyer.retrieval.HybridRetriever`（T34），不需要 GPU 與 pgvector。
+  RRF 的 k、每一路取幾筆與同分時優先的那一路可以用 `--retriever-params` 指定，
+  例如 `'{"k": 10, "depth": 3, "priority": "lexical"}'`。
 
 指令列用法（在 repo 根目錄）：
 
     uv run python -m eval.harness score tests/eval_harness/fixtures/example.toml \\
         --retriever tests.eval_harness.retrievers:lexical
+
+    uv run python -m eval.harness score tests/eval_harness/fixtures/example.toml \\
+        --retriever tests.eval_harness.retrievers:hybrid
 """
 
 import re
 from typing import Any
+
+from rules_lawyer.retrieval import (
+    DEFAULT_PRIORITY,
+    DEFAULT_RRF_K,
+    HybridRetriever,
+)
 
 from .fakes import LAYERS
 
@@ -83,3 +96,18 @@ def broken(query: str) -> list[dict[str, Any]]:
     for result in results:
         result["rank"] += 1
     return results
+
+
+def hybrid(
+    query: str,
+    limit: int = 10,
+    *,
+    k: int | float = DEFAULT_RRF_K,
+    depth: int | dict[str, int] = 10,
+    priority: str = DEFAULT_PRIORITY,
+) -> list[dict[str, Any]]:
+    """`lexical` 與 `reversed_lexical` 兩路以 RRF 融合，回傳前 `limit` 筆。"""
+    retriever = HybridRetriever(
+        lexical, reversed_lexical, k=k, depth=depth, top_k=limit, priority=priority
+    )
+    return retriever(query)
