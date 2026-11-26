@@ -68,7 +68,7 @@ uv run --group model \
 | 狀態 | allocated | 峰值 reserved | 程序增量 | 耗時（秒） |
 |---|---|---|---|---|
 | bge-m3 與 reranker 權重都載入後（未推論） | 2,168 | — | 2,212 | — |
-| 再跑 reranker 一個 batch（max_length 1024、batch 16，32 組 query–passage） | 峰值 2,521 | 2,726 | 2,758 | 1.23 |
+| 再跑 reranker 一個 batch（max_length 1024、batch 16，16 組 query–passage） | 峰值 2,521 | 2,726 | 2,758 | 1.23 |
 
 reranker 權重本身約 1,083 MiB（2,168 − 1,085），與 CLAUDE.md 的估計（約 1.1GB）一致。
 
