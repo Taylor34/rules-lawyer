@@ -10,6 +10,8 @@
   有 `version`（Last_update）、`manifest`、`factions`、`datasheets` 時用來核對快照。
 - `[chunking]`（可省略）：`heading_pattern`，切塊器 B 認 PDF 強制斷點的標題樣式（Python re）。
   ingest 本身不切塊，只在讀設定時確認樣式編譯得過。
+  `merge_sections`，切塊器 B 的消融選項「合併 datasheet 的相鄰小區段」用的段落名單
+  （experiments/2026-11-26-v3/README.md 8.3）：非空字串的陣列、不重複。只在切塊時開啟這個選項才生效。
 
 其餘欄位（`notes`、`source_url` 等）是給人看的，ingest 不讀。
 """
@@ -67,6 +69,8 @@ class Corpus:
     csv_sources: tuple[CsvSource, ...]
     # 切塊器 B 的標題樣式（[chunking] heading_pattern）；沒有設定時是 None，PDF 就沒有強制斷點
     heading_pattern: str | None = None
+    # 消融選項「合併 datasheet 的相鄰小區段」的段落名單（[chunking] merge_sections）；沒有設定時是空的
+    merge_sections: tuple[str, ...] = ()
 
 
 def _required(table: dict[str, Any], key: str, where: str) -> str:
@@ -147,7 +151,8 @@ def load_corpus(path: Path) -> Corpus:
             )
         )
 
-    heading_pattern = config.get("chunking", {}).get("heading_pattern")
+    chunking = config.get("chunking", {})
+    heading_pattern = chunking.get("heading_pattern")
     if heading_pattern is not None:
         where = f"{path} 的 [chunking] heading_pattern"
         if not isinstance(heading_pattern, str) or not heading_pattern:
@@ -157,10 +162,20 @@ def load_corpus(path: Path) -> Corpus:
         except re.error as error:
             raise CorpusConfigError(f"{where} 不是合法的 Python re：{error}") from None
 
+    merge_sections = chunking.get("merge_sections", [])
+    where = f"{path} 的 [chunking] merge_sections"
+    if not isinstance(merge_sections, list) or not all(
+        isinstance(name, str) and name for name in merge_sections
+    ):
+        raise CorpusConfigError(f"{where} 要是非空字串的陣列")
+    if len(set(merge_sections)) != len(merge_sections):
+        raise CorpusConfigError(f"{where} 有重複的段落名稱")
+
     return Corpus(
         name=_required(corpus, "name", f"{path} 的 [corpus]"),
         data_root=_required(corpus, "data_root", f"{path} 的 [corpus]"),
         documents=tuple(documents),
         csv_sources=tuple(csv_sources),
         heading_pattern=heading_pattern,
+        merge_sections=tuple(merge_sections),
     )

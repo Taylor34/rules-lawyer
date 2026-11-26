@@ -20,8 +20,14 @@ inventoried_at = "2026-11-12"
 #                    意思是：整行是全大寫的標題，後面接一個空白與「兩位數.兩位數」的條號，
 #                    行尾可以有一個 \x08。字串用 TOML 的 literal string（'''），反斜線照原樣傳給 re。
 #                    datasheet 有 sections，用段落的第一行當斷點，不用這個樣式。
+#   merge_sections   切塊器 B 的消融選項「合併 datasheet 的相鄰小區段」（A3，T32a）用的段落名單：
+#                    名單裡的 datasheet 段落第一行不當強制斷點，接在前一個有斷點的段落後面一起裝箱
+#                    （通常是 composition 到 attached_by 併成一組）。只看名稱、不看大小。
+#                    只在切塊時開啟這個選項（scripts/experiment_retrievers.py 的 s1_merge）才生效，
+#                    S1 不受影響。出處：experiments/2026-11-26-v3/README.md 8.3（Taylor 2026-11-26）。
 [chunking]
 heading_pattern = '''^(?:\d+\. )?[A-Z\[][A-Z0-9 \-‑\[\]'’,/&+:!?()]* \d{2}\.\d{2}\x08?$'''
+merge_sections = ["points", "transport", "leader", "attached_by"]
 
 # ---------------------------------------------------------------------------
 # 欄位說明（documents 與 csv_sources 共用）

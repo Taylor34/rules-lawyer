@@ -285,6 +285,145 @@ def test_chunk_sets_use_the_t24_t25_chunkers(fake_env):
     assert s1.sha256 != f2.sha256
 
 
+# 有合併名單裡的段落（composition 之後接 points、leader）的假 datasheet，給 s1_merge 用
+MERGE_DOC = "fake:datasheet:1st@2026-01-02"
+MERGE_LINES = [
+    "Reedguard Squad",
+    "Faction: Tidewatch",
+    "",
+    "Unit composition",
+    "five reedguards with poles",
+    "",
+    "Points",
+    "five models cost forty",
+    "",
+    "Leader",
+    "the marsh captain can lead",
+    "",
+    "Keywords",
+    "infantry reedguard",
+]
+MERGE_TEXT = "\n".join(MERGE_LINES)
+
+
+def _section(name: str, first: int, last: int) -> dict:
+    return {
+        "name": name,
+        "start": _offset(MERGE_LINES, first),
+        "end": _offset(MERGE_LINES, last) + len(MERGE_LINES[last]),
+    }
+
+
+MERGE_SECTIONS = [
+    _section("header", 0, 1),
+    _section("composition", 3, 4),
+    _section("points", 6, 7),
+    _section("leader", 9, 10),
+    _section("keywords", 12, 13),
+]
+
+ABLATIONS = {
+    "s1_noprefix": {"doc_prefix": False},
+    "s1_noheading": {"heading_prefix": False},
+    "s1_merge": {"merge_sections": ("points", "transport", "leader", "attached_by")},
+}
+
+
+def test_ablation_table_names():
+    names = {er.table_name(c, 256) for c in ("s1", *ABLATIONS)}
+    assert names == {
+        "chunks_s1_256",
+        "chunks_s1_noprefix_256",
+        "chunks_s1_noheading_256",
+        "chunks_s1_merge_256",
+    }
+
+
+@pytest.mark.parametrize(
+    "chunker", ["noprefix", "s1-noprefix", "s1_merged", "S1_MERGE", "s1_nohead", ""]
+)
+def test_unknown_chunkers_are_rejected(chunker):
+    with pytest.raises(ValueError):
+        er.check_params(chunker, 256)
+    with pytest.raises(ValueError):
+        er.table_name(chunker, 256)
+
+
+def test_ablation_chunk_sets(fake_env):
+    root = fake_env["root"]
+    write_text_layer(
+        root,
+        _layer(MERGE_DOC, MERGE_TEXT, title="Reedguard Squad", sections=MERGE_SECTIONS),
+    )
+    er.reset()
+    assert er.merge_sections() == ("points", "transport", "leader", "attached_by")
+    layers = [read_text_layer(root, doc) for doc in (SHEET_DOC, MERGE_DOC, PDF_DOC)]
+    pattern = er.heading_pattern()
+    s1 = er.chunk_set("s1", 8)
+    hashes = {"s1": s1.sha256}
+    for chunker, options in ABLATIONS.items():
+        got = er.chunk_set(chunker, 8)
+        expected = [
+            c
+            for layer in layers
+            for c in chunk_document_structured(
+                layer,
+                count_tokens=count_words,
+                heading_pattern=pattern,
+                limit=8,
+                **options,
+            ).chunks
+        ]
+        assert [c.doc for c in got.chunks] == [c.doc for c in expected]
+        assert list(got.chunks) == expected
+        assert got.sha256 == chunk_set_sha256(expected)
+        hashes[chunker] = got.sha256
+    # 三個新的 chunker 各自切出和 s1 不同的 chunk 集合
+    assert len(set(hashes.values())) == 4
+    # 不加前綴、不重複標題行的範圍和 s1 相同
+    for chunker in ("s1_noprefix", "s1_noheading"):
+        got = er.chunk_set(chunker, 8)
+        assert [(c.doc, c.start, c.end) for c in got.chunks] == [
+            (c.doc, c.start, c.end) for c in s1.chunks
+        ]
+    # 合併：假 datasheet 的 points、leader 掛在 composition 底下
+    merged = {
+        c.section.label
+        for c in er.chunk_set("s1_merge", 8).chunks
+        if c.doc == MERGE_DOC
+    }
+    assert merged == {"header", "composition", "keywords"}
+
+
+def test_s1_merge_requires_a_merge_list(fake_env, monkeypatch, tmp_path):
+    corpus = tmp_path / "corpus.toml"
+    corpus.write_text('[corpus]\nname = "x"\ndata_root = "data/x"\n', encoding="utf-8")
+    monkeypatch.setattr(er, "CORPUS", corpus)
+    er.reset()
+    with pytest.raises(ValueError):
+        er.chunk_set("s1_merge", 8)
+
+
+def test_build_ablation_index_uses_its_own_table(fake_env, capsys):
+    for chunker in ABLATIONS:
+        assert bvi.main(["--chunker", chunker, "--limit", "8"]) == 0
+    assert set(fake_env["indexes"]) == {
+        "chunks_s1_noprefix_8",
+        "chunks_s1_noheading_8",
+        "chunks_s1_merge_8",
+    }
+    for chunker in ABLATIONS:
+        index = fake_env["indexes"][er.table_name(chunker, 8)]
+        assert index.meta["chunker"] == chunker
+        assert index.meta["chunk_set_sha256"] == er.chunk_set(chunker, 8).sha256
+        assert er.dense("tide", chunker=chunker, limit=8)
+
+
+def test_build_rejects_unknown_chunker(fake_env):
+    with pytest.raises(SystemExit):
+        bvi.main(["--chunker", "s1_merged"])
+
+
 def test_limit_changes_the_chunk_set(fake_env):
     small = er.chunk_set("f2", 6)
     large = er.chunk_set("f2", 30)

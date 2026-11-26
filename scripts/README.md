@@ -652,6 +652,13 @@ T30a（v1／v2 實驗）的檢索器進入點，給 `python -m eval.harness scor
 | `scripts.experiment_retrievers:sparse` | 同上，bge-m3 sparse（lexical weights），內積精確搜尋，只回傳分數大於 0 的 | 同上 |
 
 - 切塊器：`chunker="s1"` 是切塊器 B（T25 的 `chunk_document_structured`，標題樣式讀 `corpora/w40k/corpus.toml` 的 `[chunking] heading_pattern`）；`chunker="f2"` 是切塊器 A（T24 的 `chunk_document`）。補充組 f2a 是 `chunker="f2"` 加上較小的 `limit`。
+- S1 的消融選項（T32a，給 T39a 的 v3 消融實驗用；定義見 `experiments/2026-11-26-v3/README.md` 第 8 節）。三個值都是 S1 只開一個選項，其餘規則不變：
+
+  | `chunker` | 意思 | 和 `s1` 的差別 |
+  |---|---|---|
+  | `s1_noprefix` | 不加前綴（A1，8.1）：`text` 不含文件層的前綴（PDF 的文件標題、datasheet 的 `header`） | 範圍、`section`／`part`／`parts` 相同，只改 `text` 與重算的 `tokens`；接續的塊仍然有標題行 |
+  | `s1_noheading` | 不重複標題行（A2，8.2）：接續的塊（`part` 2 以上）的 `text` 不加標題行 | 範圍、`section`／`part`／`parts` 相同，只有接續的塊的 `text` 與 `tokens` 不同；文件層的前綴仍然在 |
+  | `s1_merge` | 合併 datasheet 的相鄰小區段（A3，8.3）：`corpus.toml` 的 `[chunking] merge_sections` 名單裡的段落（`points`、`transport`、`leader`、`attached_by`）不當強制斷點，接在前一個有斷點的段落後面一起裝箱 | PDF 的切法相同；datasheet 的塊數變少，併在一起的塊 `section` 是開啟這一組的段落（通常是 `composition`）。名單是空的時丟出 `ValueError` |
 - token 的算法：bge-m3 的 tokenizer，不含特殊 token；上限含前綴（`experiments/2026-11-24-chunking/README.md` 2.1、2.4）。
 - 每次回傳 100 筆（`TOP_K`），結果格式是 eval.harness 的檢索結果（`rank`、`doc`、`spans`、`tokens`，另有 `score` 給分析用）。
 - harness 對每一題呼叫一次函式，所以文字層、chunk、BM25 索引、bge-m3 模型與資料庫連線都在第一次呼叫時建立，快取在記憶體裡。
@@ -677,11 +684,16 @@ uv run --group model python -m eval.harness score eval/dataset/w40k.toml \
 uv run --group model python -m eval.harness score eval/dataset/w40k.toml \
     --retriever scripts.experiment_retrievers:dense --retriever-params '{"chunker": "f2", "limit": 99}' \
     --out data/runs/v1v2/f2a-dense.json
+
+# BM25，S1 不加前綴（v3 的 A1）
+uv run --group model python -m eval.harness score eval/dataset/w40k.toml \
+    --retriever scripts.experiment_retrievers:bm25 --retriever-params '{"chunker": "s1_noprefix"}' \
+    --out data/runs/v3/a1-bm25.json
 ```
 
 | 參數（`--retriever-params` 的鍵） | 說明 |
 |---|---|
-| `chunker` | `s1` 或 `f2`，預設 `s1` |
+| `chunker` | `s1`、`f2`、`s1_noprefix`、`s1_noheading`、`s1_merge` 之一，預設 `s1`（後三個的意思見「用途」） |
 | `limit` | chunk 的 token 上限（含前綴），正整數，預設 `256` |
 
 | 環境變數 | 說明 |
@@ -729,11 +741,12 @@ uv run --group model python -m eval.harness score eval/dataset/w40k.toml \
 uv run --group model python scripts/build_vector_index.py --chunker s1
 uv run --group model python scripts/build_vector_index.py --chunker f2 --limit 99 \
     --out data/runs/v1v2/index/chunks_f2_99.json
+uv run --group model python scripts/build_vector_index.py --chunker s1_merge   # 表 chunks_s1_merge_256
 ```
 
 | 參數 | 說明 |
 |---|---|
-| `--chunker s1\|f2` | 必填。`s1` 是切塊器 B，`f2` 是切塊器 A |
+| `--chunker s1\|f2\|s1_noprefix\|s1_noheading\|s1_merge` | 必填。`s1` 是切塊器 B，`f2` 是切塊器 A；`s1_noprefix`（不加文件層的前綴）、`s1_noheading`（接續的塊不重複標題行）、`s1_merge`（合併 datasheet 的相鄰小區段）是 S1 開一個消融選項，意思見「experiment_retrievers.py」一節的「用途」。表名照同一個規則，例如 `chunks_s1_noprefix_256` |
 | `--limit N` | chunk 的 token 上限（含前綴），預設 256 |
 | `--out 檔案` | 另外把統計寫成 JSON（欄位同下方的 stdout），不含語料原文 |
 
