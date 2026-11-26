@@ -4,6 +4,7 @@
 
 - `embedding.py`：bge-m3 的 dense 與 sparse 向量（`BgeM3Embedder`），以及兩者的打分數學。
 - `bm25.py`：BM25（包裝 bm25s，T21 的選定）：斷詞、索引（`BM25Index`）與 chunk 檢索器（`BM25Retriever`）。
+- `hybrid.py`：hybrid 檢索（T34），以 RRF 融合詞彙與向量兩路的排名（`rrf_fuse`、`HybridRetriever`）。
 - `pgvector.py`：把 chunk 的 dense（`vector`）與 sparse（`sparsevec`）向量存進 pgvector，
   以精確搜尋檢索（`PgVectorIndex`），以及 chunk 檢索器（`PgVectorRetriever`）。
 
@@ -36,6 +37,15 @@ from .embedding import (
     sparse_scores,
     to_sparse_vector,
     top_k,
+)
+from .hybrid import (
+    DEFAULT_DEPTH,
+    DEFAULT_HYBRID_TOP_K,
+    DEFAULT_PRIORITY,
+    DEFAULT_RRF_K,
+    ROUTES,
+    HybridRetriever,
+    rrf_fuse,
 )
 from .pgvector import (
     BGE_M3_VOCAB_SIZE,
@@ -73,6 +83,13 @@ __all__ = [
     "sparse_scores",
     "to_sparse_vector",
     "top_k",
+    "DEFAULT_DEPTH",
+    "DEFAULT_HYBRID_TOP_K",
+    "DEFAULT_PRIORITY",
+    "DEFAULT_RRF_K",
+    "ROUTES",
+    "HybridRetriever",
+    "rrf_fuse",
     "BGE_M3_VOCAB_SIZE",
     "DEFAULT_SCHEMA",
     "PgVectorError",
