@@ -453,7 +453,8 @@ RRF 是合併多份排名的方法：每份排名裡，名次越前面給的分�
 rerank 是把召回的一批候選，用更準但更慢的模型重新打分、重新排名，只留前幾名交給 LLM。
 
 - **例子**：先用篩子撈出 50 筆，再由專人一筆筆細看，挑出最好的 5 筆。
-- **在本專案**：T35 整合 reranker，屬於 v3；效益由 T39 的[消融實驗](#消融實驗-ablation)判斷。T16 實測的模型是 `BAAI/bge-reranker-v2-m3`，fp16 權重約 1,083 MiB，以 `max_length` 1,024、batch 16 推論一個 batch 耗時 1.23 秒。T35 最後用哪個模型以該任務為準。
+- **在本專案**：T35 整合 reranker，屬於 v3；效益由 T39 的[消融實驗](#消融實驗-ablation)判斷。T16 實測的模型是 `BAAI/bge-reranker-v2-m3`，fp16 權重約 1,083 MiB，以 `max_length` 1,024、batch 16 推論一個 batch（16 組 query–passage）耗時 1.23 秒。T35 最後用哪個模型以該任務為準。
+- **限制**：rerank 只能重排已經召回的候選，召回階段沒撈到的段落救不回來。[ADR-0002](adr/0002-retrieval-method.md) 記錄，需要 3 個以上必要段落的 8 題，BM25、sparse、dense 三種方法都是 0 題命中，而 rerank 不是針對這個問題的；這類題目怎麼處理在 T32 決定。
 
 ### bi-encoder 與 cross-encoder
 
