@@ -8,6 +8,8 @@
     uv run python -m eval.harness answer <評測集檔案> --adapter ollama
     uv run python -m eval.harness answer <評測集檔案> --retriever 模組:函式 --top-k 5 --text-layers 模組:函式
     uv run python -m eval.harness answer <評測集檔案> --oracle --text-layers 模組:函式
+    uv run python -m eval.harness agent <評測集檔案> --retriever 模組:函式 --top-k 5 --text-layers 模組:函式
+    uv run python -m eval.harness summarize <輸出檔> [<輸出檔> ...]
 
 用法與結束碼見 README.md。
 """
@@ -21,8 +23,14 @@ from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Any
 
-from rules_lawyer.generation import create_generator, supports_custom_sampling
+from rules_lawyer.generation import (
+    create_agent,
+    create_generator,
+    supports_custom_sampling,
+)
+from rules_lawyer.generation.agent import AGENT_ADAPTERS, DEFAULT_MAX_TOOL_CALLS
 
+from .agent_runs import AgentRunConfig, run_agent
 from .answer import (
     CLOSED_BOOK,
     DEFAULT_ANSWER_VARIANTS,
@@ -51,6 +59,7 @@ from .loader import DatasetError, load_dataset
 from .schema import STATUSES
 from .scoring import Cutoff, ResultError, threshold_key
 from .stats import paired_compare
+from .summary import TABLE_HEADER, SummaryError, summarize_run, table_row
 from .textlayer import TextLayerProvider
 from .validator import Report, count_by_type, validate_file
 
@@ -283,6 +292,109 @@ def main(argv: Sequence[str] | None = None) -> int:
         "輸出含模型的回答，要放在 data/ 底下（不進版控）",
     )
 
+    agent = commands.add_parser(
+        "agent",
+        help="agent 組：模型用 tool use 自行決定要不要檢索、檢索幾次，輸出逐題回答與檢索軌跡 JSON",
+        description="用評測集的題目讓 agent 作答（T40）。每次工具呼叫都用模型給的查詢字串查 "
+        "--retriever，回傳前 --top-k 名的原文。輸出逐題的回答、取得的段落（文件 ID 與範圍）、"
+        "檢索軌跡、各回合加總的 token、模型延遲與檢索耗時（JSON）。"
+        "adapter anthropic 會呼叫付費 API，需要 ANTHROPIC_API_KEY；fake 不連網路。",
+    )
+    agent.add_argument("path", type=Path, help="評測集檔案（TOML）")
+    agent.add_argument(
+        "--generator-config",
+        type=Path,
+        metavar="JSON檔",
+        help="agent 設定（JSON 物件，鍵同 rules_lawyer.generation.create_agent）；"
+        "指令列的 --adapter、--model、--max-tool-calls 會覆蓋檔案裡的值。"
+        "effort、max_tokens 在這裡指定",
+    )
+    agent.add_argument(
+        "--adapter",
+        choices=AGENT_ADAPTERS,
+        help="anthropic（預設，呼叫付費 API）或 fake（假 client，不連網路）",
+    )
+    agent.add_argument(
+        "--model", help="模型名稱；沒給就用 claude-sonnet-5-5（fake 是 fake）"
+    )
+    agent.add_argument(
+        "--max-tool-calls",
+        type=_positive_int,
+        metavar="N",
+        help=f"每題最多幾次工具呼叫；預設 {DEFAULT_MAX_TOOL_CALLS}",
+    )
+    agent.add_argument(
+        "--split",
+        choices=("dev", "test"),
+        default="dev",
+        help="要跑的 split；預設 dev。test 必須明確指定（ADR-0001 第 6 節）",
+    )
+    agent.add_argument(
+        "--variant",
+        action="append",
+        choices=sorted(VARIANTS),
+        help=f"查詢版本，可重複；預設 {' '.join(DEFAULT_ANSWER_VARIANTS)}",
+    )
+    agent.add_argument(
+        "--status",
+        action="append",
+        choices=STATUSES,
+        help=f"要跑的題目狀態，可重複；預設 {' '.join(DEFAULT_STATUSES)}",
+    )
+    agent.add_argument(
+        "--retriever",
+        metavar="模組:函式",
+        required=True,
+        help="檢索器（介面同 score）；agent 每次呼叫工具都查它",
+    )
+    agent.add_argument(
+        "--retriever-params",
+        metavar="JSON",
+        help="傳給檢索器的關鍵字參數（JSON 物件），會列入設定雜湊",
+    )
+    agent.add_argument(
+        "--top-k",
+        type=_positive_int,
+        metavar="K",
+        required=True,
+        help="每次工具呼叫回傳的段落數",
+    )
+    agent.add_argument(
+        "--text-layers",
+        metavar="模組:函式",
+        required=True,
+        help="提供文字層的函式，用來取出段落原文；真實語料用 scripts.text_layers:provider",
+    )
+    agent.add_argument(
+        "--out",
+        type=Path,
+        help=f"輸出檔案；沒給就寫到 {ANSWER_OUT_DIR}/ 底下，檔名含設定雜湊。"
+        "輸出含模型的回答，要放在 data/ 底下（不進版控）",
+    )
+
+    summarize = commands.add_parser(
+        "summarize",
+        help="彙總 answer 與 agent 的輸出：token、延遲、檢索次數、成本",
+        description="讀 answer 或 agent 的輸出檔（不呼叫 API），每個檔案一筆彙總，"
+        "JSON 寫到 stdout，實驗紀錄結果表的 Markdown 列印到 stderr。"
+        "--input-price 與 --output-price（美元／百萬 token）都給時才算成本。",
+    )
+    summarize.add_argument(
+        "paths", type=Path, nargs="+", help="answer 或 agent 的輸出檔"
+    )
+    summarize.add_argument(
+        "--input-price",
+        type=float,
+        metavar="USD",
+        help="input 單價（美元／百萬 token）",
+    )
+    summarize.add_argument(
+        "--output-price",
+        type=float,
+        metavar="USD",
+        help="output 單價（美元／百萬 token，含 thinking）",
+    )
+
     args = parser.parse_args(argv)
     handler: Callable[[argparse.Namespace], int] = {
         "validate": _run_validate,
@@ -290,6 +402,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         "sanity": _run_sanity,
         "compare": _run_compare,
         "answer": _run_answer,
+        "agent": _run_agent,
+        "summarize": _run_summarize,
     }[args.command]
     return handler(args)
 
@@ -595,6 +709,170 @@ def _run_answer(args: argparse.Namespace) -> int:
     _write_json(report, out)
     _print_answer_summary(report)
     return EXIT_INVALID if report["summary"]["errors"] else EXIT_OK
+
+
+def _agent_config(args: argparse.Namespace) -> dict[str, Any]:
+    """組出 agent 設定：檔案 < 指令列。adapter 預設 anthropic。"""
+    config: dict[str, Any] = {}
+    if args.generator_config:
+        try:
+            config = json.loads(args.generator_config.read_text(encoding="utf-8"))
+        except json.JSONDecodeError as error:
+            raise _UsageError(
+                f"{args.generator_config} 不是合法的 JSON：{error}"
+            ) from error
+        if not isinstance(config, dict):
+            raise _UsageError(f"{args.generator_config} 要是 JSON 物件")
+    for key, value in (
+        ("adapter", args.adapter),
+        ("model", args.model),
+        ("max_tool_calls", args.max_tool_calls),
+    ):
+        if value is not None:
+            config[key] = value
+    config.setdefault("adapter", "anthropic")
+    return config
+
+
+def _run_agent(args: argparse.Namespace) -> int:
+    try:
+        dataset = load_dataset(args.path)
+        agent = create_agent(_agent_config(args))
+        params = _parse_params(args.retriever_params)
+        retrieve = _load_callable(args.retriever, "--retriever")
+        if params:
+            retrieve = functools.partial(retrieve, **params)
+        provider = _load_provider(args.text_layers)
+        config = AgentRunConfig(
+            retriever=args.retriever,
+            retriever_params=params,
+            top_k=args.top_k,
+            text_layers=args.text_layers,
+            split=args.split,
+            variants=tuple(dict.fromkeys(args.variant or DEFAULT_ANSWER_VARIANTS)),
+            statuses=tuple(dict.fromkeys(args.status or DEFAULT_STATUSES)),
+        )
+        if args.split == "test":
+            print(
+                "注意：這次跑的是 test split。依 ADR-0001 第 6 節，請把這次執行記進實驗紀錄。",
+                file=sys.stderr,
+            )
+        report = run_agent(
+            dataset, agent, config, retrieve=retrieve, text_layers=provider
+        )
+    except (
+        _UsageError,
+        OSError,
+        DatasetError,
+        AnswerError,
+        ResultError,
+        ValueError,
+    ) as error:
+        print(f"無法作答：{error}", file=sys.stderr)
+        return EXIT_USAGE
+
+    out = args.out or ANSWER_OUT_DIR / default_out_name(report)
+    _write_json(report, out)
+    _print_agent_summary(report)
+    return EXIT_INVALID if report["summary"]["errors"] else EXIT_OK
+
+
+def _print_agent_summary(report: dict[str, Any]) -> None:
+    dataset = report["dataset"]
+    summary = report["summary"]
+    params = report["generator"].get("params", {})
+    contexts = report["config"]["contexts"]
+    err = sys.stderr
+    print(
+        f"評測集：{dataset['name']} {dataset['version']}（{dataset['split']}，"
+        f"sha256 {dataset['sha256'][:12]}…）設定雜湊 {report['config_hash'][:12]}…",
+        file=err,
+    )
+    shown = "，".join(f"{key} {value}" for key, value in params.items())
+    print(
+        f"系統：{report['system']}，adapter {report['generator'].get('adapter')}，"
+        f"model {report['model']}，不支援自訂取樣（未送 temperature、seed）；{shown}",
+        file=err,
+    )
+    print(
+        f"檢索工具：檢索器 {contexts['retriever']} 的前 {contexts['k']} 名",
+        file=err,
+    )
+    print(
+        f"題數：{summary['questions']}，回答 {summary['answers']}，"
+        f"失敗 {summary['errors']}，略過 {len(summary['skipped'])}，"
+        f"到達生成上限 {summary['truncated']}，"
+        f"工具呼叫達上限 {summary['tool_limit_reached']}",
+        file=err,
+    )
+    refusals = [r for r in report["results"] if r["finish_reason"] == "refusal"]
+    if refusals:
+        print(
+            f"拒答 {len(refusals)} 題（算在回答裡）："
+            + "、".join(f"{r['id']}（{r['variant']}）" for r in refusals),
+            file=err,
+        )
+    if summary["questions"] == 0:
+        print(
+            "沒有符合條件的題目：預設只跑 ready 的題目，"
+            "要跑 draft 的題目請加 --status draft。",
+            file=err,
+        )
+    latency = summary["latency_s"]
+    calls = summary["retrieval_calls"]
+    if latency["mean"] is not None:
+        print(
+            f"檢索次數：平均 {calls['mean']:.2f}，最多 {calls['max']}，"
+            f"不檢索就作答 {calls['zero']} 題",
+            file=err,
+        )
+        print(
+            f"模型延遲（秒）：平均 {latency['mean']:.2f}，中位數 {latency['median']:.2f}，"
+            f"最大 {latency['max']:.2f}；檢索耗時（秒）：平均 "
+            f"{summary['retrieval_latency_s']['mean']:.3f}；"
+            f"token（各回合加總）：prompt {summary['prompt_tokens']}，"
+            f"completion {summary['completion_tokens']}",
+            file=err,
+        )
+    for result in report["results"]:
+        if result["error"] is not None:
+            print(
+                f"失敗 {result['id']}（{result['variant']}）：{result['error']}",
+                file=err,
+            )
+
+
+def _run_summarize(args: argparse.Namespace) -> int:
+    if (args.input_price is None) != (args.output_price is None):
+        print("--input-price 與 --output-price 要一起給", file=sys.stderr)
+        return EXIT_USAGE
+    rows = []
+    try:
+        for path in args.paths:
+            try:
+                report = json.loads(path.read_text(encoding="utf-8"))
+            except json.JSONDecodeError as error:
+                raise _UsageError(f"{path} 不是合法的 JSON：{error}") from error
+            if not isinstance(report, dict):
+                raise _UsageError(f"{path} 不是 answer 或 agent 的輸出")
+            try:
+                row = summarize_run(
+                    report,
+                    input_price=args.input_price,
+                    output_price=args.output_price,
+                )
+            except SummaryError as error:
+                raise _UsageError(f"{path}：{error}") from error
+            rows.append({"path": str(path), **row})
+    except (_UsageError, OSError, KeyError) as error:
+        print(f"無法彙總：{error}", file=sys.stderr)
+        return EXIT_USAGE
+    _write_json(rows, None)
+    print(TABLE_HEADER, file=sys.stderr)
+    print("|" + "---|" * TABLE_HEADER.count(" |"), file=sys.stderr)
+    for row in rows:
+        print(table_row(row["path"], row), file=sys.stderr)
+    return EXIT_OK
 
 
 def _print_answer_summary(report: dict[str, Any]) -> None:

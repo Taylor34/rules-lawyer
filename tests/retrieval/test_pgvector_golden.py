@@ -2,7 +2,7 @@
 
 需要 pgvector 服務（docker compose up -d，docker compose ps 顯示 healthy）。連線設定從環境變數或
 repo 根目錄的 .env 讀（`rules_lawyer.retrieval.connection_settings`）。連不上時整個檔案的測試
-自動跳過，所以 CI（沒有資料庫）照樣通過。
+自動跳過；設了 RULES_LAWYER_REQUIRE_PGVECTOR=1 時改成失敗（CI 有設，fixture 見 conftest.py）。
 
 - dense：tests/golden/cosine_topk.json 的 12 個文件向量與 3 個查詢向量（T16，bge-m3 官方套件）。
 - sparse：tests/golden/bge_m3_sparse.json 的 lexical weights 與官方的分數（T27）。
@@ -26,7 +26,6 @@ from rules_lawyer.retrieval import (
     DEFAULT_SCHEMA,
     PgVectorIndex,
     PgVectorRetriever,
-    connect,
 )
 
 GOLDEN = Path(__file__).resolve().parents[1] / "golden"
@@ -57,18 +56,7 @@ def golden_chunks(n: int) -> list[FakeChunk]:
 # ---------------------------------------------------------------- fixture
 
 
-@pytest.fixture(scope="module")
-def conn():
-    try:
-        connection = connect()
-    except psycopg.OperationalError as exc:
-        # 錯誤訊息只留第一行（不含連線參數），避免把設定印進 log
-        first = (
-            str(exc).strip().splitlines()[0] if str(exc).strip() else type(exc).__name__
-        )
-        pytest.skip(f"連不上 pgvector（docker compose ps 要顯示 healthy）：{first}")
-    with connection:
-        yield connection
+# conn：tests/retrieval/conftest.py（連不上時 skip；RULES_LAWYER_REQUIRE_PGVECTOR=1 時失敗）
 
 
 @pytest.fixture(scope="module")
