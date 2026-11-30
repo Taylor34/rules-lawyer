@@ -5,14 +5,14 @@
 
 - BM25 的測試不需要任何服務。
 - dense 與 sparse 的測試需要 pgvector 服務（docker compose up -d，docker compose ps 顯示
-  healthy），連不上時自動跳過。過濾寫在 SQL 的 WHERE 裡，只有資料庫真的執行過才驗得到。
+  healthy），連不上時自動跳過；設了 RULES_LAWYER_REQUIRE_PGVECTOR=1 時改成失敗（CI 有設，fixture
+  見 conftest.py）。過濾寫在 SQL 的 WHERE 裡，只有資料庫真的執行過才驗得到。
   每次在自己的 schema（`test_t36_<隨機>`）裡建表，結束後 DROP SCHEMA … CASCADE。
 """
 
 import uuid
 from dataclasses import dataclass
 
-import psycopg
 import pytest
 
 from rules_lawyer.retrieval import (
@@ -23,7 +23,6 @@ from rules_lawyer.retrieval import (
     PgVectorIndex,
     PgVectorRetriever,
     RerankRetriever,
-    connect,
     text_lookup,
 )
 
@@ -231,18 +230,7 @@ QUERIES = {"dense": [1.0, 0.0, 0.0], "sparse": {1: 1.0, 2: 1.0}}
 MODES = ["dense", "sparse"]
 
 
-@pytest.fixture(scope="module")
-def conn():
-    try:
-        connection = connect()
-    except psycopg.OperationalError as exc:
-        # 錯誤訊息只留第一行（不含連線參數），避免把設定印進 log
-        first = (
-            str(exc).strip().splitlines()[0] if str(exc).strip() else type(exc).__name__
-        )
-        pytest.skip(f"連不上 pgvector（docker compose ps 要顯示 healthy）：{first}")
-    with connection:
-        yield connection
+# conn：tests/retrieval/conftest.py（連不上時 skip；RULES_LAWYER_REQUIRE_PGVECTOR=1 時失敗）
 
 
 @pytest.fixture(scope="module")

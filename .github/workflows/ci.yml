@@ -1,4 +1,4 @@
-# PR 到 develop 時執行：pytest、ruff check、受保護路徑檢查。
+# PR 到 develop 時執行：pytest（含用 docker-compose.yml 啟動的 pgvector）、ruff check、受保護路徑檢查。
 # 受保護路徑與 bot 作者列在 .github/protected-paths.json，規則見 scripts/README.md。
 name: CI
 
@@ -32,8 +32,29 @@ jobs:
       - name: ruff check
         run: uv run ruff check --output-format=github .
 
+      # 用 repo 的 docker-compose.yml 啟動 pgvector（image、初始化參數、healthcheck 都和本機同一份），
+      # 讓需要資料庫的測試在 CI 也會執行。密碼是這次 run 臨時產生的，先 add-mask 再寫進 GITHUB_ENV，
+      # 後面的步驟（compose 與 pytest）讀得到、log 裡只會顯示 ***。repo 裡沒有任何密碼。
+      - name: 啟動 pgvector
+        run: |
+          password="$(openssl rand -hex 24)"
+          echo "::add-mask::$password"
+          echo "POSTGRES_PASSWORD=$password" >> "$GITHUB_ENV"
+          export POSTGRES_PASSWORD="$password"
+          # --wait：等到 healthcheck 回報 healthy 才結束；逾時或 unhealthy 時結束碼非 0，job 失敗
+          if ! docker compose up -d --wait --wait-timeout 180 pgvector; then
+            docker compose ps -a
+            docker compose logs pgvector
+            exit 1
+          fi
+          docker compose ps
+
       - name: pytest
-        run: uv run pytest
+        env:
+          # 連不上 pgvector 時算失敗，不准跳過（tests/retrieval/conftest.py）
+          RULES_LAWYER_REQUIRE_PGVECTOR: "1"
+        # -rs：在摘要列出每個 skipped 的原因，看得出哪些測試沒跑、為什麼
+        run: uv run pytest -rs
 
   protected-paths:
     name: 受保護路徑檢查
