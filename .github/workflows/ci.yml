@@ -32,7 +32,22 @@ jobs:
       - name: ruff check
         run: uv run ruff check --output-format=github .
 
-      # [暫時] 拿掉「啟動 pgvector」步驟，驗證 pgvector 沒啟動時 test job 會失敗（AC2），下一個 commit 還原
+      # 用 repo 的 docker-compose.yml 啟動 pgvector（image、初始化參數、healthcheck 都和本機同一份），
+      # 讓需要資料庫的測試在 CI 也會執行。密碼是這次 run 臨時產生的，先 add-mask 再寫進 GITHUB_ENV，
+      # 後面的步驟（compose 與 pytest）讀得到、log 裡只會顯示 ***。repo 裡沒有任何密碼。
+      - name: 啟動 pgvector
+        run: |
+          password="$(openssl rand -hex 24)"
+          echo "::add-mask::$password"
+          echo "POSTGRES_PASSWORD=$password" >> "$GITHUB_ENV"
+          export POSTGRES_PASSWORD="$password"
+          # --wait：等到 healthcheck 回報 healthy 才結束；逾時或 unhealthy 時結束碼非 0，job 失敗
+          if ! docker compose up -d --wait --wait-timeout 180 pgvector; then
+            docker compose ps -a
+            docker compose logs pgvector
+            exit 1
+          fi
+          docker compose ps
 
       - name: pytest
         env:
