@@ -114,3 +114,95 @@ $ python3 docs/index.py --check                                   → docs/index
 - 假設：任務卡說「dense 與 sparse 的重跑要 GPU 與 pgvector」，本機兩者都在，三個都跑了。
 - 評測集是 0.3.0（52 段），和原因分析的 0.2.0（42 段）不同，實驗 README 已註明不能直接對照。
 - 舊版輸出（`retrieval-sanity@1`）的讀取端 `experiments/2026-11-24-v1-v2/report.py` 讀的是已存的舊檔，沒有改。
+
+## 2. 🔍 Verifier — 2026-11-30 20:58
+
+- branch：feat/1220864319066685-sanity-self-retrieval
+- 驗證的 commit：044975c0787b6f4337586a00577b62c86994404d（程式的 HEAD 是 45c7ec7，之後只多了 log 的 commit）
+- RESULT：PASS
+
+### 摘要
+
+通過 10/10 項，⚠️ 0 項，❌ 0 項。9 條 AC 與任務 log 連結都成立；PR #96 在驗證前已合併進 develop（2026-11-30 12:40Z，merge commit cb9a4ca）。
+
+### 情境判定
+
+Context B：首次提交 — 評論只有 Taylor 的「同意B方案」（方案決定，已寫進描述的【決定】）與一則 🤖 Handling Agent 的交付說明，沒有先前的 🔍 驗證報告。
+
+### 驗證報告
+
+LOG ✅ 任務 log 連結
+   - 驗證方式：process — 讀 🤖 評論的【詳細紀錄】，檢查連結指的 commit 與段落
+   - 證據：連結是 blob/044975c…/asana-workflow-pipeline-log/1220864319066685-….md 第 1 段；`git cat-file -e 044975c:<log 檔>` 成功；`grep -n '^## '` → `9:## 1. 🤖 Handler（首次處理） — 2026-11-30 20:13`
+
+AC1 ✅ `uv run python -m eval.harness sanity --help` 輸出有 --chunks
+   - 證據：結束碼 0；usage 行 `--chunks 模組:函式 [--chunks-params JSON]`，options 有 `--chunks 模組:函式        chunk provider：輸入文件 ID，回傳這份文件的 chunk（start、end、text）…`
+
+AC2 ✅ `uv run pytest tests/eval_harness/test_evaluate.py -q -k sanity` 結束碼 0
+   - 證據：`14 passed, 25 deselected in 1.05s`，exit=0
+
+AC3 ✅ tests/eval_harness/test_evaluate.py 涵蓋五個情境
+   - 驗證方式：code — 讀測試第 252–610 行，逐一對卡上的情境
+   - 證據：
+     - 目標 chunk 都排第 1 時合格：`test_sanity_passes_when_every_target_chunk_ranks_first`（292 行；hits == 5、passed is True、每段 via == "target"、target_rank == 1）
+     - 第 1 名不是目標 chunk 時不合格：`test_sanity_fails_when_rank1_is_not_the_target_chunk`（308 行；hits == 0、passed is False）；指令列結束碼 1：`test_cli_sanity_exit_codes`（562 行 `main([*args, REVERSED]) == 1`）
+     - 段落級 recall@1 低於 0.95 但自我檢索合格時整體合格：`test_sanity_passes_on_self_retrieval_even_if_paragraph_recall_is_low`（323 行；recall_at_1 < 0.95、found == 0、hits == 5、passed is True）
+     - 沒有單一 chunk 完整覆蓋時取覆蓋最多的那一塊：`test_sanity_target_is_the_chunk_covering_most_when_passage_is_cut`（341 行；切點 280，target start == 280、full False、passage_coverage ≈ 35/42）
+     - 第 1 名是替代位置時算命中：`test_sanity_counts_alt_location_at_rank1_as_hit`（374 行；hit True、via == "alt"、via_alt == 1）
+   - 這些測試都在 AC2 的 14 passed 裡
+
+AC4 ✅ 有測試檢查輸出
+   - 驗證方式：code — 讀測試
+   - 證據：`test_sanity_output_has_both_numbers_new_format_and_no_query_text`（394 行）：`self_retrieval.hits == 5` 與 `paragraph.recall_at_1 == 0.0` 同時檢查；`format != OLD_SANITY_FORMAT`（255 行定義為 rules-lawyer/retrieval-sanity@1）；JSON 字串不含 FAKE_TEXT_SNIPPETS 與每塊 chunk 的文字。passed 只看自我檢索：`test_sanity_passed_ignores_paragraph_recall`（333 行；段落級 1.0、自我檢索 0 → passed False）加上 AC3 第三條（段落級 0、自我檢索 5 → passed True）。程式端 evaluate.py 465 行 `"passed": rate is not None and rate >= minimum`，rate 是自我檢索命中率
+
+AC5 ✅ eval/harness/README.md「健全性檢查：sanity」一節（97–144 行）
+   - 驗證方式：doc — 表面＋邏輯驗證（對 evaluate.py 260–535 行、cli.py 139–180、502–575 行）
+   - 證據（卡上四項）：新的合格判定（99、110–111 行）；--chunks（120 行、126 行）；段落級只當描述（99、112、128 行）；結束碼的意思（127 行）
+   - 邏輯比對：
+     - 目標 chunk 取完整覆蓋的第一塊、否則重疊最多的一塊（110 行）↔ `target_chunk` 332–341 行 ✅
+     - 第 1 名完整覆蓋目標 chunk，或替代位置覆蓋率 >= threshold 算命中（111 行）↔ `_self_retrieval` 502–508 行 ✅
+     - 命中率 >= minimum（預設 0.95）合格（111、143 行）↔ 49 行 SANITY_MINIMUM = 0.95、465 行 ✅
+     - 結束碼 0／1／2（126–127 行）↔ cli.py 521–533 行；假資料實跑：lexical → exit=0「合格」、reversed_lexical → exit=1「不合格」並列出「沒命中 example-001#1 …」、不給 --chunks → exit=2「the following arguments are required: --chunks」 ✅
+     - 沒有可檢查的段落算不合格（127 行）↔ rate 為 None 時 passed False（438、465 行）✅
+     - target 為 null 算沒命中（130 行）↔ 480–488 行 ✅
+     - rank1_word_diff：\w+、小寫、多重集合；第 1 名不在 provider 裡是 null（129 行）↔ 348–352、511–527 行 ✅
+     - threshold、minimum、chunks、chunks_params 列入設定雜湊（132 行）↔ config_json 439–448 行、453 行 ✅
+     - format 是 retrieval-sanity@2（138 行）↔ 36 行 ✅；輸出欄位表（139–144 行）↔ 449–467、528–535 行 ✅
+
+AC6 ✅ scripts/README.md 有真實語料用的 chunk provider 說明
+   - 驗證方式：doc — `git diff 3c72f7d..0280828 -- scripts/README.md scripts/experiment_retrievers.py`
+   - 證據：experiment_retrievers.py 一節「用途」最後一項（約 670–683 行）寫 `scripts.experiment_retrievers:chunks`、簽名、回傳、--chunks-params 要和 --retriever-params 的 chunker／limit 相同、範例指令
+   - 邏輯比對：簽名 `chunks(doc_id, *, chunker="s1", limit=256)` ↔ 程式 300–310 行與 DEFAULT_CHUNKER = "s1"、DEFAULT_LIMIT = 256 ✅；沒有文件時回傳 None ↔ `.get(doc_id)` ✅；和 bm25 共用 chunk_set 快取 ↔ `chunks_by_doc` 295 行與 `bm25_retriever` 402 行都呼叫 `chunk_set(chunker, limit)` ✅；text 是寫進 pgvector 的文字 ↔ build_vector_index.py 108 行 `[c.text for c in chunks.chunks]` ✅
+
+AC7 ✅ experiments/2026-11-30-sanity-self-retrieval/README.md
+   - 驗證方式：doc — 讀 README 與 run.sh，數字對本機已存的輸出檔 data/runs/sanity-self-retrieval/s1-{bm25,dense,sparse}.json（11-30 20:09–20:10 產生）；沒有重跑 dense、sparse
+   - 證據（卡上各項）：完整指令（第 1 節，與 run.sh 12–17 行相同）；評測集版本 0.3.0 與 sha256（第 2 節；`sha256sum eval/dataset/w40k.toml` → 8401f42f…d855d7，相同）；設定雜湊與輸出檔路徑（第 2 節）；自我檢索命中數、段落級 recall@1（第 3 節）；沒命中的段落位置與第 1 名的位置（3.1）；全文沒有結論段，第 6 行寫明不下結論
+   - 數字比對（README ↔ 輸出檔）：
+     - BM25：config_hash b843bf44…、hits 51/52、via_alt 1、段落級 37/52、passed true、.exit 0 ✅
+     - dense：f6a9238a…、52/52、0、29/52、true、0 ✅
+     - sparse：05558071…、51/52、1、41/52、true、0 ✅
+     - 3.1：BM25 與 sparse 的 miss 都是 w40k-022#3（195–294），目標 187–516，第 1 名 wahapedia:10th:000003716@… 187–518，名次 2，字詞差異 79／0／2 ✅
+     - 3.2：w40k-011#4 靠替代位置，第 1 名 80156–81053，名次 2 ✅
+     - 3.3：5 段被切斷，覆蓋比例 0.9438、0.8082、0.7800、0.6091、0.9364，都命中 ✅
+   - 三個輸出的 dataset 都是 w40k 0.3.0、split dev、format retrieval-sanity@2
+   - 語料原文：README 只有 ID、位置與數字
+
+AC8 ✅ PR 說明
+   - 驗證方式：process — `gh pr view 96 --json body`
+   - 證據：「備註：近乎逐字重複的 chunk 怎麼處理」（採用 D 不另外容許、列出差異；替代 A 字詞差異門檻、B 同分算命中、C 分母排除）；「備註：沒有給 --chunks 時的行為」（採用 C 必填；替代 A 退回舊定義、B passed 為 null 另訂結束碼）
+
+AC9 ✅ `uv run pytest tests -q` 結束碼 0
+   - 證據：`1250 passed, 17 deselected in 15.82s`，exit=0
+
+其他確認（不列項目）：
+- `git diff --stat 3c72f7d..HEAD -- eval/dataset` 沒有輸出，評測集沒有動。
+- `gh pr view 96`：state MERGED，mergedAt 2026-11-30T12:40:08Z，base develop，headRefOid 044975c。PR 已經由人合併，所以這一段 log 的 commit 只在 feat 分支上，不在 develop。
+- 驗證開始時工作目錄停在另一張任務的分支（fix/1220413643008725-readme-failure-behavior，工作樹乾淨），驗證時切到本任務的分支，結束後切回。
+
+### 結論
+
+9 條 AC 與任務 log 連結都成立，沒有要修正的項目。卡上交給 handler 決定的兩項（近乎逐字重複不另外容許、--chunks 必填）都有替代方案寫在 PR 說明。
+
+### IceBox 建議
+
+無（handler 已開的「sanity 的自我檢索是否容許近乎逐字重複的 chunk」https://app.asana.com/0/0/1221008742776427 沿用，沒有新的發現）
