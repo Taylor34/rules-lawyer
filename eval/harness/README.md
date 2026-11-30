@@ -1,6 +1,6 @@
 # eval/harness
 
-評測框架。內容有評測集的格式定義、loader 與 validator（T12），範圍覆蓋的檢索評分（T15），以及作答 runner（T18 的 v0 不檢索直接作答；T29 的檢索前 k 名與正確段落對照組；T40 的 agent 自行檢索）；格式與計分規則依 [ADR-0001](../../docs/adr/0001-eval-dataset-format.md)（schema 1）。
+評測框架。內容有評測集的格式定義、loader 與 validator（T12），範圍覆蓋的檢索評分（T15），以及作答 runner（T18 的 v0 不檢索直接作答；T29 的檢索前 k 名與正確段落對照組；T40 的 agent 自行檢索），以及引用計分與端到端 runner（T41）；格式與計分規則依 [ADR-0001](../../docs/adr/0001-eval-dataset-format.md)（schema 1）。
 
 - 只用標準函式庫。作答 runner（`answer.py`、`agent_runs.py` 與 `cli.py` 的 `answer`、`agent`）另外依賴 `rules_lawyer.generation` 的生成器與 agent；其餘模組不依賴 `rules_lawyer`。
 - 不在 `src/` 的套件內，import 路徑是 `eval.harness`，要從 repo 根目錄執行。
@@ -18,7 +18,9 @@
 | `answer.py` | 作答 runner：逐題呼叫生成器（閉卷、檢索前 k 名、正確段落對照組），輸出回答、放進 prompt 的段落、model ID、參數、延遲與 token |
 | `agent_runs.py` | agent 組的作答 runner（T40）：把檢索器與文字層包成 agent 的檢索工具，逐題輸出回答、檢索軌跡、各回合的 token、模型延遲與檢索耗時 |
 | `summary.py` | 彙總 `answer` 與 `agent` 的輸出：token、延遲、檢索次數、成本，三組才能並排比較 |
-| `cli.py` | 指令列工具：`validate`、`score`、`sanity`、`compare`、`answer`、`agent`、`summarize` |
+| `citations.py` | 引用計分（T41）：回答引用的段落是否覆蓋必要段落，依原文位置計分 |
+| `e2e.py` | 端到端的彙總（T41）：引用正確率、延遲（端到端與模型）、token 總數、每題成本 |
+| `cli.py` | 指令列工具：`validate`、`score`、`sanity`、`compare`、`answer`、`agent`、`summarize`、`e2e`、`cite` |
 
 ## 讀取評測集
 
@@ -248,8 +250,8 @@ uv run python -m eval.harness answer tests/eval_harness/fixtures/example.toml \
 | `model`、`sampling` | model ID，以及 `temperature`、`seed`；不支援自訂取樣的 adapter 是 `{"custom_sampling": false}` |
 | `generator` | 生成器的 `describe()`：adapter、model、全部參數、prompt 版本 |
 | `config`、`config_hash` | 這次執行的設定（系統、生成器、split、查詢版本、狀態；簡易生成與對照組另有 `contexts`：來源、檢索器與參數、k、文字層）與它的 sha256。閉卷的設定內容與 T29 之前相同，雜湊不變 |
-| `summary` | 題數、回答數、失敗數、略過的題目（`skipped`）、對照組不作答的題目（`excluded`）、到達生成上限的題數、token 總數、延遲（總和、平均、中位數、最大） |
-| `results[]` | 逐題：`id`、`type`、`status`、`variant`、`question`（送給生成器的題目）、`contexts`（放進 prompt 的段落，見下）、`answer`、`citations`（回答裡引用到的段落編號，依第一次出現的順序）、`finish_reason`、`prompt_tokens`、`completion_tokens`、`latency_s`、`usage_detail`（adapter 特有的細項）、`error` |
+| `summary` | 題數、回答數、失敗數、略過的題目（`skipped`）、對照組不作答的題目（`excluded`）、到達生成上限的題數、token 總數、延遲（總和、平均、中位數、最大）；`retrieval_latency_s`：簡易生成的檢索耗時（總和、平均、中位數、最大），閉卷與對照組是 `null`（T41 新增） |
+| `results[]` | 逐題：`id`、`type`、`status`、`variant`、`question`（送給生成器的題目）、`contexts`（放進 prompt 的段落，見下）、`answer`、`citations`（回答裡引用到的段落編號，依第一次出現的順序）、`finish_reason`、`prompt_tokens`、`completion_tokens`、`latency_s`（只含生成）、`retrieval_latency_s`（簡易生成每題檢索的牆鐘時間，閉卷與對照組是 `null`；T41 新增）、`usage_detail`（adapter 特有的細項）、`error` |
 | `results[].contexts[]` | 依 prompt 裡的順序：`marker`（prompt 裡的編號 `[n]`）、`doc`、`spans`（`[[start, end], …]`）、`rank` 與 `tokens`（簡易生成：檢索器給的排名與 token 數；對照組是 `null`）、`evidence`（對照組：第幾個必要段落；簡易生成是 `null`）。不含原文 |
 
 輸出不含參考答案與判定要點，評分時另外對照評測集。拿不到的 token 數是 `null`，彙總遇到 `null` 就不加總。
@@ -361,10 +363,84 @@ uv run python -m eval.harness summarize data/answers/<不檢索>.json data/answe
     --input-price 2 --output-price 10
 ```
 
-- 欄位：`system`、`model`、`effort`、`max_tool_calls`、評測集版本與 sha256、`config_hash`、題數、回答、失敗、拒答、到達生成上限、達到工具呼叫上限的題數（agent）、token（prompt、completion、thinking、快取）、模型延遲、檢索耗時（只有 agent 有）、平均檢索次數、成本。
+- 欄位：`system`、`model`、`effort`、`max_tool_calls`、評測集版本與 sha256、`config_hash`、題數、回答、失敗、拒答、到達生成上限、達到工具呼叫上限的題數（agent）、token（prompt、completion、thinking、快取）、模型延遲、檢索耗時（agent 與 T41 之後的簡易生成有；閉卷、對照組與 T41 之前的 `answer` 輸出是 `null`）、平均檢索次數、成本。
 - 平均檢索次數：閉卷 `0`、固定一次檢索 `1`、agent 是逐題實際執行次數的平均；正確段落對照組不算檢索，記成 `null`。
 - `--input-price`、`--output-price`（美元／百萬 token）兩個都給才算成本：`prompt_tokens × input + completion_tokens × output`（thinking 已算在 completion 裡）。`cache_tokens` 不是 0 時要依快取單價另外核算。
 - 結束碼：`0` 成功；`2` 檔案不是 `answer` 或 `agent` 的輸出、不是合法的 JSON，或單價只給一個。
+
+## 引用計分：`cite`
+
+依原文位置判斷回答的引用對不對（T41）。不看 chunk ID，套用 ADR-0001 第 11 節的覆蓋率：把回答**引用到的段落**當成「截斷後的結果」，算每個必要段落的覆蓋率。
+
+```sh
+# 已有的作答輸出（answer 或 agent 都可以），不呼叫 API
+uv run python -m eval.harness cite eval/dataset/w40k.toml data/answers/<輸出檔>.json \
+    --report data/e2e/<輸出檔>.json --input-price 2 --output-price 10
+
+# 假資料
+uv run python -m eval.harness cite tests/eval_harness/fixtures/example.toml data/answers/example.json
+```
+
+1. **引用的段落**：回答裡的 `[n]`（作答輸出的 `citations`）對到 `contexts` 裡 `marker` 為 n 的段落，取它的文件 ID 與範圍。引用格式沿用生成器的 prompt（`rules_lawyer.generation.prompt`，`PROMPT_VERSION` 1：段落編成 `[1]`、`[2]`…，要求模型在用到的句子後面標編號）。對不到段落的編號（例如閉卷卻寫了 `[1]`）不算引用，記在 `invalid_markers`。
+2. **找到**：一個必要段落的主要位置或任何替代位置，被引用段落的範圍聯集覆蓋的比例 >= 門檻。只算同一份文件；兩段引用合起來蓋住也算。
+3. **引用正確**：全部必要段落都找到。門檻 1.0 是主要指標，0.5 用來診斷「只蓋到一部分」。
+
+每題的結果（`outcome`，以門檻 1.0 判定）：
+
+| `outcome` | 意思 |
+|---|---|
+| `correct` | 引用正確 |
+| `wrong` | 有引用，但沒有覆蓋全部必要段落：引用到錯的段落（例如舊版），或多段題只引用了一部分 |
+| `none` | 沒有引用任何段落。閉卷一定是這個；段落有放進 prompt 但回答沒標編號也是這個 |
+| `error` | 生成失敗，沒有回答 |
+
+- **引用正確率** = `correct` 的題數 ÷ 計分的題數。分母含 `error` 與 `none`：生成失敗或不引用都不算對。清楚版與模糊版分開彙總。
+- 無答案題（沒有必要段落）不計分，列在 `summary.excluded`（`unanswerable`）；必要段落的主要位置沒有範圍的 draft 題同樣排除（`no-range`）；對照組本來就不作答的題目也列進來，題數才對得起來。
+- **引用精確度**（`precision`，診斷用）：引用的段落中，和任何必要段落的主要或替代位置有重疊的比例。引用了正確段落、又多引用無關段落時，引用照樣算正確，精確度會變低。
+- **舊版段落**（`cited_old`）：有舊版段落的題目，記引用的段落是否找到任何一個舊版段落（門檻 1.0），用來看「引用了舊版」。
+- 評測集的 sha256 要和作答輸出記錄的相同（ADR-0001 第 10 節），題目依作答輸出的 split 與狀態選取；作答輸出的題目不在評測集裡時拒絕。
+- 結束碼：`0` 成功；`2` 不是 `answer` 或 `agent` 的輸出、sha256 不符、題目對不上、不是合法的 JSON，或單價只給一個。
+
+輸出（JSON，`format` 為 `rules-lawyer/e2e-run@1`，和 `e2e` 相同）。`--report` 沒給時寫到 stdout，結果表的 Markdown 列印到 stderr：
+
+| 欄位 | 內容 |
+|---|---|
+| `answers_path`、`answers_config_hash`、`dataset` | 作答輸出的位置、設定雜湊、評測集 |
+| `summary` | `system`、`model`、`effort`、`config_hash`、題數、回答、失敗、拒答、到達生成上限；`citations`（每個查詢版本的 `n`、`outcomes`、`accuracy`（門檻 1.0、0.5）、`mean_found_ratio`、`mean_precision`、`invalid_markers`、`cited_old`、各 outcome 的題目 ID）、`citations_excluded`；`latency_s.end_to_end` 與 `latency_s.model`（`mean`、`median`、`max`）；`retrieval_calls_mean`；`prompt_tokens`、`completion_tokens`、`thinking_tokens`、`total_tokens`；`input_price`、`output_price`、`cost_usd`、`cost_per_question_usd` |
+| `citations` | 引用計分（`format` 為 `rules-lawyer/citation-score@1`）：逐題的 `outcome`、`cited_markers`、`invalid_markers`、`cited`（引用段落的文件 ID 與範圍）、`passages`（各必要段落的覆蓋率與找到）、`hit`、`found_ratio`、`precision`、`cited_old` |
+
+- **端到端延遲**：每題的模型延遲（`latency_s`）加上檢索耗時（`retrieval_latency_s`；沒有檢索的組別是 0），只算回答成功的題目。agent 的檢索耗時是各次呼叫加總。
+- **token 總數**：`prompt_tokens + completion_tokens`（thinking 已含在 completion 裡）；有任何一題拿不到數字就是 `null`。
+- **每題成本**：`cost_usd ÷ 回答成功的題數`，成本的算法同 `summarize`，單價兩個都給才算。本機推論給 `--input-price 0 --output-price 0`，成本記成 0：只算 API 費用，不含電費與硬體。
+- 輸出只有位置與分數，不含回答與段落原文；仍然放 `data/`，和作答輸出一起管理。
+
+## 端到端：`e2e`
+
+一個指令跑完檢索、生成、計分（T41）：參數與 `answer` 完全相同（閉卷；`--retriever … --top-k K --text-layers …`；`--oracle --text-layers …`），另加 `--input-price`、`--output-price`、`--report`。
+
+1. 照 `answer` 作答，寫出作答輸出（`--out`，預設 `data/answers/<系統>_<評測集>-<版本>_<split>_<設定雜湊前 12 碼>.json`），stderr 印出與 `answer` 相同的彙總。
+2. 對作答輸出做引用計分與彙總（同 `cite`），寫到 `--report`（預設 `data/e2e/` 底下、檔名同作答輸出），stderr 印出結果表的一列（每個查詢版本一列）。
+
+```sh
+# 本機 v0（閉卷）
+uv run python -m eval.harness e2e eval/dataset/w40k.toml --adapter ollama --input-price 0 --output-price 0
+
+# 本機 v3（C8 檢索的前 5 名）
+uv run --group model python -m eval.harness e2e eval/dataset/w40k.toml --adapter ollama \
+    --retriever scripts.experiment_retrievers:rerank \
+    --retriever-params '{"chunker": "s1", "upstream": "hybrid", "lexical": "bm25", "rrf_k": 60, "depth": 100, "candidates": 100, "version_filter": true}' \
+    --top-k 5 --text-layers scripts.text_layers:provider --input-price 0 --output-price 0
+
+# 假資料
+uv run python -m eval.harness e2e tests/eval_harness/fixtures/example.toml --adapter fake \
+    --retriever tests.eval_harness.retrievers:lexical --top-k 3 --text-layers tests.eval_harness.fakes:provider
+```
+
+- 生成器用設定切換，不改程式：`--adapter`、`--model` 或 `--generator-config`（同 `answer`）。雲端 adapter 的前提與花費見上方「雲端 adapter」。
+- 作答與設定雜湊和 `answer` 相同：同樣的參數用 `answer` 跑再用 `cite` 計分，得到的是同一種輸出。
+- 結束碼同 `answer`：`0` 全部答完；`1` 有題目生成失敗（兩份輸出照寫）；`2` 參數或設定錯誤（不寫任何輸出）。
+- `--split test` 和 `answer` 一樣必須明確指定，並在 stderr 提醒把這次執行記進實驗紀錄（ADR-0001 第 6 節）。test 只跑一次。
+- agent 組用 `agent` 作答後，再用 `cite` 計分。
 
 ## 檢查評測集
 

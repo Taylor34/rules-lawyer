@@ -10,6 +10,8 @@
     uv run python -m eval.harness answer <評測集檔案> --oracle --text-layers 模組:函式
     uv run python -m eval.harness agent <評測集檔案> --retriever 模組:函式 --top-k 5 --text-layers 模組:函式
     uv run python -m eval.harness summarize <輸出檔> [<輸出檔> ...]
+    uv run python -m eval.harness e2e <評測集檔案> [answer 的參數] --input-price 0 --output-price 0
+    uv run python -m eval.harness cite <評測集檔案> <answer 或 agent 的輸出檔>
 
 用法與結束碼見 README.md。
 """
@@ -42,6 +44,9 @@ from .answer import (
     default_out_name,
     run_answers,
 )
+from .citations import CitationError, score_citations
+from .e2e import TABLE_HEADER as E2E_TABLE_HEADER
+from .e2e import e2e_report, table_rows
 from .evaluate import (
     DEFAULT_KS,
     DEFAULT_TOKEN_BUDGETS,
@@ -69,6 +74,8 @@ EXIT_USAGE = 2
 
 # answer 的預設：輸出目錄（模型輸出不進版控）與固定的取樣參數
 ANSWER_OUT_DIR = Path("data/answers")
+# e2e 的彙總（引用計分逐題只有位置與分數，仍放 data/，和作答輸出放在一起管理）
+E2E_OUT_DIR = Path("data/e2e")
 DEFAULT_ADAPTER = "ollama"
 DEFAULT_TEMPERATURE = 0.0
 DEFAULT_SEED = 0
@@ -214,83 +221,29 @@ def main(argv: Sequence[str] | None = None) -> int:
         "--oracle 放該題必要段落的主要位置。temperature 與 seed 一律固定並記進輸出；"
         "不支援自訂取樣的 adapter（anthropic）不送取樣參數，明確給 --temperature 或 --seed 時拒絕。",
     )
-    answer.add_argument("path", type=Path, help="評測集檔案（TOML）")
-    answer.add_argument(
-        "--generator-config",
-        type=Path,
-        metavar="JSON檔",
-        help="生成器設定（格式見 rules_lawyer.generation.registry）；"
-        "指令列的 --adapter、--model、--temperature、--seed 會覆蓋檔案裡的值。"
-        "anthropic 的 effort、max_tokens 在這裡指定",
+    _add_answer_args(answer)
+
+    e2e = commands.add_parser(
+        "e2e",
+        help="端到端：作答（檢索、生成）加上引用計分與彙總，一個指令跑完",
+        description="參數與 answer 相同（閉卷、--retriever 加 --top-k、--oracle）。"
+        "先照 answer 作答並寫出作答輸出，再依原文位置計算引用正確率（ADR-0001 第 11 節的覆蓋率），"
+        "最後彙總引用正確率、延遲（端到端與模型，平均與中位數）、token 總數與每題成本，"
+        "寫成 e2e 的 JSON，結果表的 Markdown 列印到 stderr。",
     )
-    answer.add_argument(
-        "--adapter",
-        help=f"adapter 名稱（anthropic、fake、ollama）；預設 {DEFAULT_ADAPTER}",
+    _add_answer_args(e2e)
+    _add_e2e_args(e2e, default_dir=E2E_OUT_DIR)
+
+    cite = commands.add_parser(
+        "cite",
+        help="引用計分：讀已有的 answer 或 agent 輸出，計算引用正確率與彙總（不呼叫 API）",
+        description="依原文位置計算一份作答輸出的引用正確率：回答引用的段落覆蓋到全部必要段落才算對"
+        "（ADR-0001 第 11 節的覆蓋率）。評測集的 sha256 要和作答輸出記錄的相同。"
+        "輸出與 e2e 相同的 JSON，結果表的 Markdown 列印到 stderr。",
     )
-    answer.add_argument("--model", help="模型名稱；沒給就用 adapter 的預設")
-    answer.add_argument(
-        "--temperature",
-        type=float,
-        help=f"取樣溫度；預設 {DEFAULT_TEMPERATURE}。不支援自訂取樣的 adapter 不能給",
-    )
-    answer.add_argument(
-        "--seed",
-        type=int,
-        help=f"亂數種子；預設 {DEFAULT_SEED}。不支援自訂取樣的 adapter 不能給",
-    )
-    answer.add_argument(
-        "--split",
-        choices=("dev", "test"),
-        default="dev",
-        help="要跑的 split；預設 dev。test 必須明確指定（ADR-0001 第 6 節）",
-    )
-    answer.add_argument(
-        "--variant",
-        action="append",
-        choices=sorted(VARIANTS),
-        help=f"查詢版本，可重複；預設 {' '.join(DEFAULT_ANSWER_VARIANTS)}",
-    )
-    answer.add_argument(
-        "--status",
-        action="append",
-        choices=STATUSES,
-        help=f"要跑的題目狀態，可重複；預設 {' '.join(DEFAULT_STATUSES)}",
-    )
-    source = answer.add_mutually_exclusive_group()
-    source.add_argument(
-        "--retriever",
-        metavar="模組:函式",
-        help="檢索器（介面同 score）；給了就把前 --top-k 名結果的原文放進 prompt",
-    )
-    source.add_argument(
-        "--oracle",
-        action="store_true",
-        help="正確段落對照組：不檢索，放該題每個必要段落的主要位置；"
-        "沒有必要段落的題目不作答，列在 summary.excluded",
-    )
-    answer.add_argument(
-        "--retriever-params",
-        metavar="JSON",
-        help="傳給檢索器的關鍵字參數（JSON 物件），會列入設定雜湊；只能和 --retriever 一起用",
-    )
-    answer.add_argument(
-        "--top-k",
-        type=_positive_int,
-        metavar="K",
-        help="放進 prompt 的檢索結果數；--retriever 時必填",
-    )
-    answer.add_argument(
-        "--text-layers",
-        metavar="模組:函式",
-        help="提供文字層的函式，用來取出段落原文；--retriever 與 --oracle 時必填。"
-        "真實語料用 scripts.text_layers:provider",
-    )
-    answer.add_argument(
-        "--out",
-        type=Path,
-        help=f"輸出檔案；沒給就寫到 {ANSWER_OUT_DIR}/ 底下，檔名含設定雜湊。"
-        "輸出含模型的回答，要放在 data/ 底下（不進版控）",
-    )
+    cite.add_argument("path", type=Path, help="評測集檔案（TOML）")
+    cite.add_argument("answers", type=Path, help="answer 或 agent 的輸出檔")
+    _add_e2e_args(cite, default_dir=None)
 
     agent = commands.add_parser(
         "agent",
@@ -404,8 +357,117 @@ def main(argv: Sequence[str] | None = None) -> int:
         "answer": _run_answer,
         "agent": _run_agent,
         "summarize": _run_summarize,
+        "e2e": _run_e2e,
+        "cite": _run_cite,
     }[args.command]
     return handler(args)
+
+
+def _add_answer_args(sub: argparse.ArgumentParser) -> None:
+    """answer 與 e2e 共用的參數。"""
+    sub.add_argument("path", type=Path, help="評測集檔案（TOML）")
+    sub.add_argument(
+        "--generator-config",
+        type=Path,
+        metavar="JSON檔",
+        help="生成器設定（格式見 rules_lawyer.generation.registry）；"
+        "指令列的 --adapter、--model、--temperature、--seed 會覆蓋檔案裡的值。"
+        "anthropic 的 effort、max_tokens 在這裡指定",
+    )
+    sub.add_argument(
+        "--adapter",
+        help=f"adapter 名稱（anthropic、fake、ollama）；預設 {DEFAULT_ADAPTER}",
+    )
+    sub.add_argument("--model", help="模型名稱；沒給就用 adapter 的預設")
+    sub.add_argument(
+        "--temperature",
+        type=float,
+        help=f"取樣溫度；預設 {DEFAULT_TEMPERATURE}。不支援自訂取樣的 adapter 不能給",
+    )
+    sub.add_argument(
+        "--seed",
+        type=int,
+        help=f"亂數種子；預設 {DEFAULT_SEED}。不支援自訂取樣的 adapter 不能給",
+    )
+    sub.add_argument(
+        "--split",
+        choices=("dev", "test"),
+        default="dev",
+        help="要跑的 split；預設 dev。test 必須明確指定（ADR-0001 第 6 節）",
+    )
+    sub.add_argument(
+        "--variant",
+        action="append",
+        choices=sorted(VARIANTS),
+        help=f"查詢版本，可重複；預設 {' '.join(DEFAULT_ANSWER_VARIANTS)}",
+    )
+    sub.add_argument(
+        "--status",
+        action="append",
+        choices=STATUSES,
+        help=f"要跑的題目狀態，可重複；預設 {' '.join(DEFAULT_STATUSES)}",
+    )
+    source = sub.add_mutually_exclusive_group()
+    source.add_argument(
+        "--retriever",
+        metavar="模組:函式",
+        help="檢索器（介面同 score）；給了就把前 --top-k 名結果的原文放進 prompt",
+    )
+    source.add_argument(
+        "--oracle",
+        action="store_true",
+        help="正確段落對照組：不檢索，放該題每個必要段落的主要位置；"
+        "沒有必要段落的題目不作答，列在 summary.excluded",
+    )
+    sub.add_argument(
+        "--retriever-params",
+        metavar="JSON",
+        help="傳給檢索器的關鍵字參數（JSON 物件），會列入設定雜湊；只能和 --retriever 一起用",
+    )
+    sub.add_argument(
+        "--top-k",
+        type=_positive_int,
+        metavar="K",
+        help="放進 prompt 的檢索結果數；--retriever 時必填",
+    )
+    sub.add_argument(
+        "--text-layers",
+        metavar="模組:函式",
+        help="提供文字層的函式，用來取出段落原文；--retriever 與 --oracle 時必填。"
+        "真實語料用 scripts.text_layers:provider",
+    )
+    sub.add_argument(
+        "--out",
+        type=Path,
+        help=f"輸出檔案；沒給就寫到 {ANSWER_OUT_DIR}/ 底下，檔名含設定雜湊。"
+        "輸出含模型的回答，要放在 data/ 底下（不進版控）",
+    )
+
+
+def _add_e2e_args(sub: argparse.ArgumentParser, *, default_dir: Path | None) -> None:
+    """e2e 與 cite 共用的參數：單價與彙總的輸出位置。"""
+    where = (
+        f"沒給就寫到 {default_dir}/ 底下，檔名同作答輸出"
+        if default_dir is not None
+        else "沒給就寫到 stdout"
+    )
+    sub.add_argument(
+        "--input-price",
+        type=float,
+        metavar="USD",
+        help="input 單價（美元／百萬 token）；和 --output-price 都給才算成本。本機推論給 0",
+    )
+    sub.add_argument(
+        "--output-price",
+        type=float,
+        metavar="USD",
+        help="output 單價（美元／百萬 token，含 thinking）",
+    )
+    sub.add_argument(
+        "--report",
+        type=Path,
+        help=f"引用計分與彙總的 JSON；{where}。逐題只有位置與分數，不含回答原文",
+    )
 
 
 def _add_retriever_args(sub: argparse.ArgumentParser) -> None:
@@ -656,52 +718,8 @@ def _generator_config(args: argparse.Namespace) -> dict[str, Any]:
 
 def _run_answer(args: argparse.Namespace) -> int:
     try:
-        dataset = load_dataset(args.path)
-        generator = create_generator(_generator_config(args))
-        mode = TOP_K if args.retriever else ORACLE if args.oracle else CLOSED_BOOK
-        if args.retriever_params and mode != TOP_K:
-            raise _UsageError("--retriever-params 只能和 --retriever 一起用")
-        if args.top_k is not None and mode != TOP_K:
-            raise _UsageError("--top-k 只能和 --retriever 一起用")
-        if mode == TOP_K and args.top_k is None:
-            raise _UsageError("--retriever 要同時給 --top-k")
-        if mode != CLOSED_BOOK and not args.text_layers:
-            raise _UsageError("--retriever 與 --oracle 要同時給 --text-layers")
-        if mode == CLOSED_BOOK and args.text_layers:
-            raise _UsageError("--text-layers 只能和 --retriever 或 --oracle 一起用")
-        params = _parse_params(args.retriever_params)
-        retrieve = None
-        if mode == TOP_K:
-            retrieve = _load_callable(args.retriever, "--retriever")
-            if params:
-                retrieve = functools.partial(retrieve, **params)
-        provider = _load_provider(args.text_layers) if args.text_layers else None
-        config = AnswerConfig(
-            split=args.split,
-            variants=tuple(dict.fromkeys(args.variant or DEFAULT_ANSWER_VARIANTS)),
-            statuses=tuple(dict.fromkeys(args.status or DEFAULT_STATUSES)),
-            contexts=mode,
-            retriever=args.retriever,
-            retriever_params=params,
-            top_k=args.top_k,
-            text_layers=args.text_layers,
-        )
-        if args.split == "test":
-            print(
-                "注意：這次跑的是 test split。依 ADR-0001 第 6 節，請把這次執行記進實驗紀錄。",
-                file=sys.stderr,
-            )
-        report = run_answers(
-            dataset, generator, config, retrieve=retrieve, text_layers=provider
-        )
-    except (
-        _UsageError,
-        OSError,
-        DatasetError,
-        AnswerError,
-        ResultError,
-        ValueError,
-    ) as error:
+        _, report = _answer_report(args)
+    except _ANSWER_ERRORS as error:
         print(f"無法作答：{error}", file=sys.stderr)
         return EXIT_USAGE
 
@@ -709,6 +727,140 @@ def _run_answer(args: argparse.Namespace) -> int:
     _write_json(report, out)
     _print_answer_summary(report)
     return EXIT_INVALID if report["summary"]["errors"] else EXIT_OK
+
+
+# 作答開始前的參數、設定與檢索器錯誤：一題都還沒問，結束碼 2
+_ANSWER_ERRORS = (
+    _UsageError,
+    OSError,
+    DatasetError,
+    AnswerError,
+    ResultError,
+    ValueError,
+)
+
+
+def _answer_report(args: argparse.Namespace) -> tuple[Any, dict[str, Any]]:
+    """answer 與 e2e 共用：依參數作答，回傳 (評測集, 作答輸出)。"""
+    dataset = load_dataset(args.path)
+    generator = create_generator(_generator_config(args))
+    mode = TOP_K if args.retriever else ORACLE if args.oracle else CLOSED_BOOK
+    if args.retriever_params and mode != TOP_K:
+        raise _UsageError("--retriever-params 只能和 --retriever 一起用")
+    if args.top_k is not None and mode != TOP_K:
+        raise _UsageError("--top-k 只能和 --retriever 一起用")
+    if mode == TOP_K and args.top_k is None:
+        raise _UsageError("--retriever 要同時給 --top-k")
+    if mode != CLOSED_BOOK and not args.text_layers:
+        raise _UsageError("--retriever 與 --oracle 要同時給 --text-layers")
+    if mode == CLOSED_BOOK and args.text_layers:
+        raise _UsageError("--text-layers 只能和 --retriever 或 --oracle 一起用")
+    params = _parse_params(args.retriever_params)
+    retrieve = None
+    if mode == TOP_K:
+        retrieve = _load_callable(args.retriever, "--retriever")
+        if params:
+            retrieve = functools.partial(retrieve, **params)
+    provider = _load_provider(args.text_layers) if args.text_layers else None
+    config = AnswerConfig(
+        split=args.split,
+        variants=tuple(dict.fromkeys(args.variant or DEFAULT_ANSWER_VARIANTS)),
+        statuses=tuple(dict.fromkeys(args.status or DEFAULT_STATUSES)),
+        contexts=mode,
+        retriever=args.retriever,
+        retriever_params=params,
+        top_k=args.top_k,
+        text_layers=args.text_layers,
+    )
+    if args.split == "test":
+        print(
+            "注意：這次跑的是 test split。依 ADR-0001 第 6 節，請把這次執行記進實驗紀錄。",
+            file=sys.stderr,
+        )
+    report = run_answers(
+        dataset, generator, config, retrieve=retrieve, text_layers=provider
+    )
+    return dataset, report
+
+
+def _check_prices(args: argparse.Namespace) -> None:
+    if (args.input_price is None) != (args.output_price is None):
+        raise _UsageError("--input-price 與 --output-price 要一起給")
+
+
+def _run_e2e(args: argparse.Namespace) -> int:
+    """作答、引用計分、彙總。作答的結束碼規則與 answer 相同。"""
+    try:
+        _check_prices(args)
+        dataset, report = _answer_report(args)
+    except _ANSWER_ERRORS as error:
+        print(f"無法作答：{error}", file=sys.stderr)
+        return EXIT_USAGE
+
+    out = args.out or ANSWER_OUT_DIR / default_out_name(report)
+    _write_json(report, out)
+    _print_answer_summary(report)
+    citations = score_citations(dataset, report)
+    result = e2e_report(
+        str(out),
+        report,
+        citations,
+        input_price=args.input_price,
+        output_price=args.output_price,
+    )
+    _write_json(result, args.report or E2E_OUT_DIR / out.name)
+    _print_e2e_table(result)
+    return EXIT_INVALID if report["summary"]["errors"] else EXIT_OK
+
+
+def _run_cite(args: argparse.Namespace) -> int:
+    """已有的作答輸出：只算引用計分與彙總，不呼叫 API。"""
+    try:
+        _check_prices(args)
+        dataset = load_dataset(args.path)
+        try:
+            answers = json.loads(args.answers.read_text(encoding="utf-8"))
+        except json.JSONDecodeError as error:
+            raise _UsageError(f"{args.answers} 不是合法的 JSON：{error}") from error
+        if not isinstance(answers, dict):
+            raise _UsageError(f"{args.answers} 不是 answer 或 agent 的輸出")
+        citations = score_citations(dataset, answers)
+        result = e2e_report(
+            str(args.answers),
+            answers,
+            citations,
+            input_price=args.input_price,
+            output_price=args.output_price,
+        )
+    except (
+        _UsageError,
+        OSError,
+        DatasetError,
+        CitationError,
+        SummaryError,
+        KeyError,
+        ValueError,
+    ) as error:
+        print(f"無法計分：{error}", file=sys.stderr)
+        return EXIT_USAGE
+    _write_json(result, args.report)
+    _print_e2e_table(result)
+    return EXIT_OK
+
+
+def _print_e2e_table(result: dict[str, Any]) -> None:
+    err = sys.stderr
+    excluded = result["summary"]["citations_excluded"]
+    if excluded:
+        print(
+            f"引用計分排除 {len(excluded)} 筆："
+            + "、".join(f"{e['id']}（{e['reason']}）" for e in excluded),
+            file=err,
+        )
+    print(E2E_TABLE_HEADER, file=err)
+    print("|" + "---|" * E2E_TABLE_HEADER.count(" |"), file=err)
+    for row in table_rows(result["answers_path"], result["summary"]):
+        print(row, file=err)
 
 
 def _agent_config(args: argparse.Namespace) -> dict[str, Any]:

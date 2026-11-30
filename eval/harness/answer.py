@@ -27,6 +27,7 @@
 
 import datetime as dt
 import statistics
+import time
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from typing import Any
@@ -311,12 +312,14 @@ def run_answers(
     retrieve: Retriever | None = None,
     text_layers: TextLayerProvider | None = None,
     now: Callable[[], dt.datetime] | None = None,
+    timer: Callable[[], float] = time.perf_counter,
 ) -> dict[str, Any]:
     """逐題作答，回傳可序列化成 JSON 的結果。
 
     - `retrieve`：`top-k` 用的檢索器（輸入查詢字串，回傳依排名排好的結果）。
     - `text_layers`：`top-k` 與 `oracle` 取段落原文用的文字層。
     - `now` 只用來產生 `created_at`，測試可以傳入固定的時間。
+    - `timer` 用來量 `top-k` 每題的檢索耗時（秒），測試可以傳入固定的值。
     """
     config = config or AnswerConfig()
     if config.contexts == TOP_K and retrieve is None:
@@ -348,9 +351,12 @@ def run_answers(
                 skipped.append({"id": question.id, "variant": variant})
                 continue
             slots = oracle
+            retrieval_latency = None
             if config.contexts == TOP_K:
                 assert retrieve is not None and config.top_k is not None
+                started = timer()
                 slots = _retrieve_slots(retrieve, text, config.top_k, question.id)
+                retrieval_latency = timer() - started
             contexts = _contexts(slots, text_of, question.id)
             try:
                 outcome = _answer_json(generator.generate(text, contexts))
@@ -368,6 +374,7 @@ def run_answers(
                         for marker, slot in enumerate(slots, start=1)
                     ],
                     **outcome,
+                    "retrieval_latency_s": retrieval_latency,
                 }
             )
 
@@ -421,6 +428,9 @@ def _summarize(
 ) -> dict[str, Any]:
     ok = [r for r in results if r["error"] is None]
     latencies = [r["latency_s"] for r in ok]
+    retrieval = [
+        r["retrieval_latency_s"] for r in ok if r["retrieval_latency_s"] is not None
+    ]
 
     def total(key: str) -> int | None:
         # 有任何一題拿不到數字就不加總，免得把缺的當成 0
@@ -444,6 +454,18 @@ def _summarize(
             "median": statistics.median(latencies) if latencies else None,
             "max": max(latencies) if latencies else None,
         },
+        # 只有簡易生成（top-k）會檢索；閉卷與對照組是 None。和 latency_s 分開記，
+        # 端到端延遲是兩者相加（T41）
+        "retrieval_latency_s": (
+            {
+                "total": sum(retrieval),
+                "mean": statistics.fmean(retrieval),
+                "median": statistics.median(retrieval),
+                "max": max(retrieval),
+            }
+            if retrieval
+            else None
+        ),
     }
 
 
