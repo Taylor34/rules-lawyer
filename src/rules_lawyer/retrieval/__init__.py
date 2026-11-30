@@ -5,6 +5,8 @@
 - `embedding.py`：bge-m3 的 dense 與 sparse 向量（`BgeM3Embedder`），以及兩者的打分數學。
 - `bm25.py`：BM25（包裝 bm25s，T21 的選定）：斷詞、索引（`BM25Index`）與 chunk 檢索器（`BM25Retriever`）。
 - `hybrid.py`：hybrid 檢索（T34），以 RRF 融合詞彙與向量兩路的排名（`rrf_fuse`、`HybridRetriever`）。
+- `rerank.py`：rerank（T35），把上游檢索器的候選交給 cross-encoder（bge-reranker-v2-m3）重新排序
+  （`RerankRetriever`、`BgeReranker`、`text_lookup`）。
 - `pgvector.py`：把 chunk 的 dense（`vector`）與 sparse（`sparsevec`）向量存進 pgvector，
   以精確搜尋檢索（`PgVectorIndex`），以及 chunk 檢索器（`PgVectorRetriever`）。
 
@@ -58,6 +60,19 @@ from .pgvector import (
     connect,
     connection_settings,
 )
+from .rerank import (
+    DEFAULT_CANDIDATES,
+    DEFAULT_RERANK_BATCH_SIZE,
+    DEFAULT_RERANK_MAX_LENGTH,
+    DEFAULT_RERANK_MAX_TOKENS_PER_BATCH,
+    RERANKER_MODEL,
+    BgeReranker,
+    RerankerConfig,
+    RerankError,
+    RerankRetriever,
+    Scorer,
+    text_lookup,
+)
 
 __all__ = [
     "DEFAULT_STOPWORDS",
@@ -90,6 +105,17 @@ __all__ = [
     "ROUTES",
     "HybridRetriever",
     "rrf_fuse",
+    "DEFAULT_CANDIDATES",
+    "DEFAULT_RERANK_BATCH_SIZE",
+    "DEFAULT_RERANK_MAX_LENGTH",
+    "DEFAULT_RERANK_MAX_TOKENS_PER_BATCH",
+    "RERANKER_MODEL",
+    "BgeReranker",
+    "RerankerConfig",
+    "RerankError",
+    "RerankRetriever",
+    "Scorer",
+    "text_lookup",
     "BGE_M3_VOCAB_SIZE",
     "DEFAULT_SCHEMA",
     "PgVectorError",
