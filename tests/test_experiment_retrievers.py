@@ -155,12 +155,35 @@ class FakeIndex:
         self.meta: dict | None = None
         self.builds = 0
 
-    def build(self, chunks, dense=None, sparse=None):
+    def build(self, chunks, dense=None, sparse=None, edition_of=None):
         self.builds += 1
         self.chunks = list(chunks)
         self.dense = np.asarray(dense, dtype=np.float64)
         self.sparse = list(sparse)
+        self.chunk_editions = [
+            None if edition_of is None else edition_of[c.doc] for c in self.chunks
+        ]
         return len(self.chunks)
+
+    def set_editions(self, edition_of):
+        missing = sorted({c.doc for c in self.chunks} - set(edition_of))
+        if missing:
+            raise ValueError(
+                f"表裡的文件 {missing[0]!r} 不在 edition_of 裡，無法判斷版次"
+            )
+        self.chunk_editions = [edition_of[c.doc] for c in self.chunks]
+        return len(self.chunks)
+
+    def editions(self):
+        out: dict = {}
+        for chunk, edition in zip(self.chunks, self.chunk_editions, strict=True):
+            entry = out.setdefault(edition, {"docs": set(), "chunks": 0})
+            entry["docs"].add(chunk.doc)
+            entry["chunks"] += 1
+        return {
+            edition: {"docs": len(entry["docs"]), "chunks": entry["chunks"]}
+            for edition, entry in out.items()
+        }
 
     def exists(self) -> bool:
         return self.chunks is not None
@@ -549,3 +572,52 @@ def test_embedding_settings_fit_the_chunks():
     # chunk 最多 DEFAULT_LIMIT 個 token（不含特殊 token），加上 CLS、EOS 不超過 max_length
     assert er.DEFAULT_LIMIT + 2 <= er.EMBEDDING.max_length
     assert er.EMBEDDING.model_name == "BAAI/bge-m3"
+
+
+# ---------------------------------------------------------------- 版次（T36 的版本過濾）
+
+
+def test_edition_of_comes_from_text_layer_records(fake_env):
+    assert er.edition_of() == {PDF_DOC: "1st", SHEET_DOC: "1st"}
+
+
+def test_current_edition_comes_from_corpus_config():
+    """讀的是 repo 裡的語料設定（只有設定，不含語料）。"""
+    er.reset()
+    assert er.current_edition() == "11th"
+
+
+def test_build_writes_editions(fake_env, monkeypatch, capsys):
+    # 用 functools.cache 包起來：fixture 收尾時 er.reset() 會呼叫它的 cache_clear
+    monkeypatch.setattr(er, "current_edition", functools.cache(lambda: "1st"))
+    assert bvi.main(["--chunker", "s1", "--limit", "8"]) == bvi.EXIT_OK
+    index = fake_env["indexes"]["chunks_s1_8"]
+    assert set(index.chunk_editions) == {"1st"}
+    printed = capsys.readouterr().out
+    assert f"版次 1st：2 份文件、{len(index.chunks)} 個 chunk" in printed
+    assert "現行版 1st：留下 2 份文件，排除 0 份" in printed
+
+
+def test_set_editions_backfills_without_rebuilding(fake_env, capsys):
+    """替舊的表補版次：不重建、不重算 embedding。"""
+    assert bvi.main(["--chunker", "s1", "--limit", "8"]) == bvi.EXIT_OK
+    index = fake_env["indexes"]["chunks_s1_8"]
+    index.chunk_editions = [None] * len(index.chunks)  # 模擬 T36 之前建的表
+    calls = fake_env["embedder"].calls
+    capsys.readouterr()
+
+    code = bvi.main(["--chunker", "s1", "--limit", "8", "--set-editions"])
+    assert code == bvi.EXIT_OK
+    assert index.builds == 1
+    assert fake_env["embedder"].calls == calls
+    assert set(index.chunk_editions) == {"1st"}
+    printed = capsys.readouterr().out
+    assert f"已補上版次（沒有重算向量）：{len(index.chunks)} 個 chunk" in printed
+    # 現行版是 repo 語料設定的 11th，假文件都是 1st
+    assert "現行版 11th：留下 0 份文件，排除 2 份" in printed
+
+
+def test_set_editions_needs_an_existing_table(fake_env, capsys):
+    code = bvi.main(["--chunker", "s1", "--limit", "8", "--set-editions"])
+    assert code == bvi.EXIT_FAILED
+    assert "沒有補上版次" in capsys.readouterr().err

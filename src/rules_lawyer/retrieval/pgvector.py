@@ -16,6 +16,7 @@
 | `doc` | `text` | 文件 ID |
 | `span_start`、`span_end` | `integer` | chunk 在文字層的範圍 `[start, end)` |
 | `tokens` | `integer` | chunk 放進 prompt 的 token 數 |
+| `edition` | `text` | chunk 所屬文件的版次（T36）；建表時沒有給對照表就是 NULL |
 | `dense` | `vector(維度)` | dense 向量；沒有給 dense 時整欄是 NULL |
 | `sparse` | `sparsevec(維度)` | sparse 向量；沒有給 sparse 時整欄是 NULL |
 
@@ -23,6 +24,12 @@
 
 建索引（`PgVectorIndex.build`）在一個 transaction 裡先 DROP 再 CREATE 這張表，然後寫入全部
 chunk：同一批資料重建幾次，結果都相同；中途失敗時 rollback，舊的表保持原狀。
+
+版本過濾（T36，規則見 experiments/2026-11-26-v3/README.md 2.4 節）：搜尋時給 `edition`，SQL 多一個
+`WHERE edition = …` 的條件。這個模組是精確搜尋，PostgreSQL 先套用條件再排序取前 k 筆，所以是
+「取前 k 筆之前過濾」：留下的 chunk 夠多時仍然回傳 k 筆，分數也和不過濾時相同。表裡仍然是全部的
+chunk，不另建一份索引。版次在建表時從「文件 ID → 版次」的對照表（`edition_of`）寫進 `edition` 欄位；
+已經建好的表用 `set_editions` 補，不必重算向量。
 
 sparse 的 token id 從 0 起算（tokenizer 的 id），pgvector 的 `sparsevec` 文字格式的索引從 1
 起算，所以寫入與查詢時都把 id 加 1。維度預設是 bge-m3 的詞彙量（`BGE_M3_VOCAB_SIZE`）。
@@ -39,6 +46,11 @@ sparse 的 token id 從 0 起算（tokenizer 的 id），pgvector 的 `sparsevec
         index = PgVectorIndex(conn, "chunks_b")
         index.build(chunks, dense=dense_vecs, sparse=sparse_vecs)
         index.search_dense(query_vec, k=10)         # [PgVectorHit, …]，依分數由高到低
+
+        # 版本過濾：建表時給對照表，搜尋時給要留下的版次
+        index.build(chunks, dense=dense_vecs, edition_of={"文件 ID": "11th", ...})
+        index.search_dense(query_vec, k=10, edition="11th")
+        PgVectorRetriever(index, embed_query, edition="11th")
 
         retriever = PgVectorRetriever(index, embed_query, mode="dense", top_k=100)
         retriever("query text")                     # eval.harness 的檢索結果格式
@@ -57,6 +69,8 @@ from typing import Any, Literal, Protocol
 import numpy as np
 import psycopg
 from psycopg import sql
+
+from .version_filter import check_edition, chunk_editions
 
 # 正式索引用的 schema。測試要用自己的 schema，不讀寫這裡（T28 AC7）。
 DEFAULT_SCHEMA = "rules_lawyer"
@@ -247,6 +261,19 @@ def _check_k(k: int | None) -> None:
         raise ValueError(f"k 必須是非負整數或 None，收到 {k!r}")
 
 
+def _edition_clause(edition: str | None) -> sql.SQL:
+    """版本過濾的 WHERE 條件；不過濾時是空的。版次的值用參數傳，不拼進 SQL 字串。"""
+    if edition is None:
+        return sql.SQL("")
+    check_edition(edition)
+    return sql.SQL(" AND edition = %s")
+
+
+def _params(literal: str, edition: str | None) -> tuple[Any, ...]:
+    """查詢的參數，順序同 SQL 裡的 `%s`：先是查詢向量，再是版次。"""
+    return (literal,) if edition is None else (literal, edition)
+
+
 class PgVectorIndex:
     """`<schema>.<name>` 這張表上的 chunk 向量索引。
 
@@ -275,8 +302,12 @@ class PgVectorIndex:
         sparse: Sequence[Mapping[Any, Any]] | None = None,
         *,
         sparse_dim: int = BGE_M3_VOCAB_SIZE,
+        edition_of: Mapping[str, str] | None = None,
     ) -> int:
         """重建這張表：DROP 再 CREATE，寫入每個 chunk 與它的向量，回傳寫入的筆數。
+
+        - `edition_of`：文件 ID → 版次的對照表。給了就把每個 chunk 的版次寫進 `edition` 欄位，
+          每個 chunk 的文件都要查得到；不給時整欄是 NULL，這張表不能用版本過濾。
 
         - `dense`：每個 chunk 一個向量（形狀 `(n, 維度)`），維度由資料決定。
         - `sparse`：每個 chunk 一個 token id → 權重的 dict，維度是 `sparse_dim`。
@@ -287,6 +318,11 @@ class PgVectorIndex:
         n = len(chunks)
         if dense is None and sparse is None:
             raise ValueError("dense 與 sparse 至少要給一種")
+        editions: list[str | None] = (
+            list(chunk_editions(chunks, edition_of))
+            if edition_of is not None
+            else [None] * n
+        )
 
         dense_rows: list[str] | None = None
         dense_dim: int | None = None
@@ -336,6 +372,7 @@ class PgVectorIndex:
                     start,
                     end,
                     tokens,
+                    editions[i],
                     dense_rows[i] if dense_rows is not None else None,
                     sparse_rows[i] if sparse_rows is not None else None,
                 )
@@ -363,6 +400,7 @@ class PgVectorIndex:
                     " span_start integer NOT NULL,"
                     " span_end integer NOT NULL,"
                     " tokens integer NOT NULL,"
+                    " edition text,"
                     " dense {},"
                     " sparse {})"
                 ).format(self._table, dense_type, sparse_type)
@@ -370,12 +408,68 @@ class PgVectorIndex:
             if rows:
                 cur.executemany(
                     sql.SQL(
-                        "INSERT INTO {} (idx, doc, span_start, span_end, tokens, dense, sparse)"
-                        " VALUES (%s, %s, %s, %s, %s, %s::vector, %s::sparsevec)"
+                        "INSERT INTO {} (idx, doc, span_start, span_end, tokens, edition,"
+                        " dense, sparse)"
+                        " VALUES (%s, %s, %s, %s, %s, %s, %s::vector, %s::sparsevec)"
                     ).format(self._table),
                     rows,
                 )
         return n
+
+    def set_editions(self, edition_of: Mapping[str, str]) -> int:
+        """替已經建好的表補上（或重寫）`edition` 欄位，不動向量；回傳表裡的 chunk 數。
+
+        給 T36 之前建的表用：那些表沒有 `edition` 欄位，補上之後就能用版本過濾，不必重算
+        embedding。表裡每一份文件都要在 `edition_of` 裡查得到，否則丟出 `ValueError`；
+        整個過程在一個 transaction 裡，失敗時 rollback，表保持原狀。
+        """
+        docs = list(edition_of)
+        editions = [check_edition(edition_of[doc]) for doc in docs]
+        self._require()
+        with self.conn.transaction(), self.conn.cursor() as cur:
+            cur.execute(
+                sql.SQL("ALTER TABLE {} ADD COLUMN IF NOT EXISTS edition text").format(
+                    self._table
+                )
+            )
+            # 先清空再寫：對照表裡沒有的文件會留下 NULL，下面才查得出來
+            cur.execute(sql.SQL("UPDATE {} SET edition = NULL").format(self._table))
+            cur.execute(
+                sql.SQL(
+                    "UPDATE {} AS t SET edition = m.edition"
+                    " FROM unnest(%s::text[], %s::text[]) AS m(doc, edition)"
+                    " WHERE t.doc = m.doc"
+                ).format(self._table),
+                (docs, editions),
+            )
+            cur.execute(
+                sql.SQL(
+                    "SELECT doc FROM {} WHERE edition IS NULL ORDER BY doc LIMIT 1"
+                ).format(self._table)
+            )
+            row = cur.fetchone()
+            if row is not None:
+                raise ValueError(
+                    f"表裡的文件 {row[0]!r} 不在 edition_of 裡，無法判斷版次"
+                )
+            cur.execute(sql.SQL("SELECT count(*) FROM {}").format(self._table))
+            return int(cur.fetchone()[0])
+
+    def editions(self) -> dict[str | None, dict[str, int]]:
+        """每個版次有幾份文件、幾個 chunk：`{"11th": {"docs": 2, "chunks": 4}, …}`。
+
+        還沒有版次的 chunk 歸在 `None` 這個鍵。表沒有 `edition` 欄位時丟出 `PgVectorError`。
+        """
+        self._require()
+        query_sql = sql.SQL(
+            "SELECT edition, count(DISTINCT doc), count(*) FROM {} GROUP BY edition"
+        ).format(self._table)
+        with self._read() as cur:
+            self._execute(cur, query_sql, ())
+            return {
+                edition: {"docs": int(docs), "chunks": int(chunks)}
+                for edition, docs, chunks in cur.fetchall()
+            }
 
     # -- 讀取
 
@@ -398,11 +492,16 @@ class PgVectorIndex:
     __len__ = count
 
     def search_dense(
-        self, query: Sequence[float] | np.ndarray, k: int | None = None
+        self,
+        query: Sequence[float] | np.ndarray,
+        k: int | None = None,
+        *,
+        edition: str | None = None,
     ) -> list[PgVectorHit]:
         """以 cosine 精確搜尋，依分數由高到低、同分依 `idx` 由小到大，最多 `k` 筆（None 表示全部）。
 
-        沒有 dense 向量的 chunk 不參與。
+        沒有 dense 向量的 chunk 不參與。給 `edition` 時只在那個版次的 chunk 裡搜尋（取前 `k` 筆
+        之前過濾）；`edition` 欄位是 NULL 的 chunk 不會被任何版次選到。
         """
         _check_k(k)
         literal = dense_literal(query)
@@ -415,17 +514,22 @@ class PgVectorIndex:
         query_sql = sql.SQL(
             "SELECT idx, doc, span_start, span_end, tokens, 1 - (dense <=> q.v) AS score"
             " FROM {}, (SELECT %s::vector AS v) AS q"
-            " WHERE dense IS NOT NULL"
+            " WHERE dense IS NOT NULL{}"
             " ORDER BY dense <=> q.v, idx"
-        ).format(self._table)
-        return self._search(query_sql, literal, k)
+        ).format(self._table, _edition_clause(edition))
+        return self._search(query_sql, _params(literal, edition), k)
 
     def search_sparse(
-        self, query: Mapping[Any, Any], k: int | None = None
+        self,
+        query: Mapping[Any, Any],
+        k: int | None = None,
+        *,
+        edition: str | None = None,
     ) -> list[PgVectorHit]:
         """以內積精確搜尋，只回傳分數大於 0 的 chunk；依分數由高到低、同分依 `idx` 由小到大。
 
         沒有 sparse 向量的 chunk 不參與。查詢是空的（沒有任何 token）時回傳空的結果。
+        `edition` 的意思和 `search_dense` 相同。
         """
         _check_k(k)
         self._require()
@@ -435,34 +539,53 @@ class PgVectorIndex:
         query_sql = sql.SQL(
             "SELECT idx, doc, span_start, span_end, tokens, -(sparse <#> q.v) AS score"
             " FROM {}, (SELECT %s::sparsevec AS v) AS q"
-            " WHERE sparse IS NOT NULL AND (sparse <#> q.v) < 0"
+            " WHERE sparse IS NOT NULL AND (sparse <#> q.v) < 0{}"
             " ORDER BY sparse <#> q.v, idx"
-        ).format(self._table)
-        return self._search(query_sql, literal, k)
+        ).format(self._table, _edition_clause(edition))
+        return self._search(query_sql, _params(literal, edition), k)
 
-    def search(self, mode: Mode, query: Any, k: int | None = None) -> list[PgVectorHit]:
+    def search(
+        self,
+        mode: Mode,
+        query: Any,
+        k: int | None = None,
+        *,
+        edition: str | None = None,
+    ) -> list[PgVectorHit]:
         """依 `mode`（`dense` 或 `sparse`）呼叫 `search_dense` 或 `search_sparse`。"""
         if mode == "dense":
-            return self.search_dense(query, k)
+            return self.search_dense(query, k, edition=edition)
         if mode == "sparse":
-            return self.search_sparse(query, k)
+            return self.search_sparse(query, k, edition=edition)
         raise ValueError(f"mode 要是 {', '.join(MODES)} 之一，收到 {mode!r}")
 
     # -- 內部
 
     def _search(
-        self, query_sql: sql.Composed, literal: str, k: int | None
+        self, query_sql: sql.Composed, params: tuple[Any, ...], k: int | None
     ) -> list[PgVectorHit]:
         if k == 0:
             return []
         if k is not None:
             query_sql = query_sql + sql.SQL(" LIMIT {}").format(sql.Literal(k))
         with self._read() as cur:
-            cur.execute(query_sql, (literal,))
+            self._execute(cur, query_sql, params)
             return [
                 PgVectorHit(int(i), doc, int(s), int(e), int(t), float(score))
                 for i, doc, s, e, t, score in cur.fetchall()
             ]
+
+    def _execute(
+        self, cur: psycopg.Cursor, query_sql: sql.Composable, params: tuple[Any, ...]
+    ) -> None:
+        """執行查詢。表是 T36 之前建的、沒有 `edition` 欄位時，把資料庫的錯誤換成看得懂的訊息。"""
+        try:
+            cur.execute(query_sql, params)
+        except psycopg.errors.UndefinedColumn as exc:
+            raise PgVectorError(
+                f"索引 {self.schema}.{self.name} 沒有 edition 欄位，不能用版本過濾；"
+                "先呼叫 set_editions 補上，或用 edition_of 重建"
+            ) from exc
 
     def _require(self) -> None:
         if not self.exists():
@@ -536,6 +659,10 @@ class PgVectorRetriever:
 
     `embed_query` 把查詢字串轉成向量：dense 模式回傳一維陣列，sparse 模式回傳 token id → 權重。
     用 bge-m3 時可以傳 `lambda q: embedder.encode([q]).dense[0]`（或 `.sparse[0]`）。
+
+    版本過濾（T36）：給 `edition` 時只回傳那個版次的 chunk，在取前 k 筆之前過濾。建立時會先檢查
+    索引表：沒有 `edition` 欄位、或有 chunk 還沒有版次，就丟出 `PgVectorError`，不讓過濾在
+    資料不完整的表上悄悄漏掉 chunk。
     """
 
     def __init__(
@@ -545,20 +672,35 @@ class PgVectorRetriever:
         *,
         mode: Mode = "dense",
         top_k: int = DEFAULT_TOP_K,
+        edition: str | None = None,
     ) -> None:
         if mode not in MODES:
             raise ValueError(f"mode 要是 {', '.join(MODES)} 之一，收到 {mode!r}")
         if not isinstance(top_k, int) or isinstance(top_k, bool) or top_k <= 0:
             raise ValueError(f"top_k 必須是正整數，收到 {top_k!r}")
+        if edition is not None:
+            check_edition(edition)
+            missing = index.editions().get(None)
+            if missing is not None:
+                raise PgVectorError(
+                    f"索引 {index.schema}.{index.name} 有 {missing['chunks']} 個 chunk 沒有版次，"
+                    "不能用版本過濾；先呼叫 set_editions 補上，或用 edition_of 重建"
+                )
         self.index = index
         self.embed_query = embed_query
         self.mode = mode
         self.top_k = top_k
+        self.edition = edition
 
     def retrieve(self, query: str, k: int | None = None) -> list[dict[str, Any]]:
         """前 `k` 筆（預設 `top_k`）。sparse 模式只回傳分數大於 0 的 chunk，筆數可能少於 k。"""
+        # 沒有開啟過濾時不傳 edition：呼叫的方式和 T36 之前完全相同
+        options = {} if self.edition is None else {"edition": self.edition}
         hits = self.index.search(
-            self.mode, self.embed_query(query), self.top_k if k is None else k
+            self.mode,
+            self.embed_query(query),
+            self.top_k if k is None else k,
+            **options,
         )
         return [
             {

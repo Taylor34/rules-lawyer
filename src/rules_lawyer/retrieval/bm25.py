@@ -30,13 +30,15 @@
 `BM25Retriever` 的實例可以直接當 `eval.harness.evaluate` 的 `retrieve` 參數。
 """
 
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any, Protocol
 
 import bm25s
 import numpy as np
 from bm25s.stopwords import STOPWORDS_EN
+
+from .version_filter import check_edition, chunk_editions
 
 # bm25s 的預設斷詞規則：兩個以上的「字元」（\w，含中文字）才算一個詞
 DEFAULT_TOKEN_PATTERN = r"(?u)\b\w\w+\b"
@@ -138,15 +140,30 @@ class BM25Index:
             return np.zeros(len(self), dtype=np.float32)
         return np.asarray(self._model.get_scores(tokens))
 
-    def search(self, query: str, k: int | None = None) -> list[tuple[int, float]]:
+    def search(
+        self, query: str, k: int | None = None, *, keep: np.ndarray | None = None
+    ) -> list[tuple[int, float]]:
         """分數大於 0 的文件，依分數由高到低，同分依文件索引由小到大；最多 `k` 筆。
 
         `k` 是 None 時回傳全部分數大於 0 的文件；`k` 大於文件數時也一樣，不丟出例外。
+
+        `keep` 是每份文件一個布林值的陣列（形狀 `(文件數,)`），False 的文件不回傳。過濾在
+        算完分數之後、取前 `k` 筆之前：分數仍然用完整索引的 IDF 與平均長度算，留下的文件
+        分數和不給 `keep` 時相同，而且留下的文件夠多時仍然回傳 `k` 筆。
         """
         if k is not None and (not isinstance(k, int) or isinstance(k, bool) or k < 0):
             raise ValueError(f"k 必須是非負整數或 None，收到 {k!r}")
+        if keep is not None:
+            keep = np.asarray(keep)
+            if keep.dtype != np.bool_ or keep.shape != (len(self),):
+                raise ValueError(
+                    f"keep 要是形狀 ({len(self)},) 的布林陣列，"
+                    f"收到 dtype {keep.dtype}、形狀 {keep.shape}"
+                )
         scores = self.scores(query)
         positive = np.flatnonzero(scores > 0)
+        if keep is not None:
+            positive = positive[keep[positive]]
         # lexsort 以最後一個鍵為主鍵：先依分數由高到低，再依索引由小到大
         order = positive[np.lexsort((positive, -scores[positive]))]
         if k is not None:
@@ -176,6 +193,10 @@ class BM25Retriever:
     每筆結果是 `{"rank", "doc", "spans", "tokens", "score"}`：rank 從 1 起算、依序不跳號；
     spans 是 `[[start, end]]`；`score` 是 BM25 分數，harness 不讀它，留給分析用。
     0 分的 chunk 不回傳，所以筆數可能少於 `top_k`。
+
+    版本過濾（T36）：給 `edition` 時只回傳那個版次的文件切出來的 chunk，其他版次在取前 k 筆
+    之前就排除；索引仍然建在全部的 chunk 上，所以分數和不過濾時相同。chunk 的版次從
+    `edition_of`（文件 ID → 版次）查。不給 `edition` 就不過濾。
     """
 
     def __init__(
@@ -185,12 +206,29 @@ class BM25Retriever:
         *,
         top_k: int = DEFAULT_TOP_K,
         text_of: Callable[[ChunkLike], str] | None = None,
+        edition: str | None = None,
+        edition_of: Mapping[str, str] | None = None,
     ) -> None:
-        """`text_of` 決定拿 chunk 的哪段文字建索引，預設用 `chunk.text`。"""
+        """`text_of` 決定拿 chunk 的哪段文字建索引，預設用 `chunk.text`。
+
+        `edition` 是要留下的版次，`edition_of` 是文件 ID → 版次的對照表。給了 `edition` 就
+        一定要給 `edition_of`，而且每個 chunk 的文件都要查得到。
+        """
         if not isinstance(top_k, int) or isinstance(top_k, bool) or top_k <= 0:
             raise ValueError(f"top_k 必須是正整數，收到 {top_k!r}")
         self.chunks = list(chunks)
         self.top_k = top_k
+        self.edition = edition
+        # 每個 chunk 要不要留，建立時算好一次；None 代表不過濾
+        self._keep: np.ndarray | None = None
+        if edition is not None:
+            check_edition(edition)
+            if edition_of is None:
+                raise ValueError("給了 edition 就要給 edition_of（文件 ID → 版次）")
+            self._keep = np.array(
+                [e == edition for e in chunk_editions(self.chunks, edition_of)],
+                dtype=bool,
+            )
         text_of = text_of or (lambda chunk: chunk.text)
         self.index = BM25Index([text_of(c) for c in self.chunks], config)
 
@@ -200,7 +238,7 @@ class BM25Retriever:
 
     def retrieve(self, query: str, k: int | None = None) -> list[dict[str, Any]]:
         """前 `k` 筆（預設 `top_k`）分數大於 0 的 chunk。"""
-        hits = self.index.search(query, self.top_k if k is None else k)
+        hits = self.index.search(query, self.top_k if k is None else k, keep=self._keep)
         results = []
         for rank, (i, score) in enumerate(hits, start=1):
             chunk = self.chunks[i]
