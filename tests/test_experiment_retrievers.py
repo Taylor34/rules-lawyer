@@ -86,7 +86,7 @@ def _layer(doc: str, text: str, **kw) -> TextLayer:
         doc_id=doc,
         title=kw.pop("title", "Fake Rulebook"),
         kind="core-rules",
-        edition="1st",
+        edition=kw.pop("edition", "1st"),
         effective_date=None,
         role="primary",
         source_type="pdf",
@@ -191,7 +191,7 @@ class FakeIndex:
     def count(self) -> int:
         return len(self.chunks)
 
-    def search(self, mode, query, k=None):
+    def search(self, mode, query, k=None, *, edition=None):
         if mode == "dense":
             q = np.asarray(query, dtype=np.float64)
             scores = self.dense @ q / np.linalg.norm(q)
@@ -202,6 +202,8 @@ class FakeIndex:
                 s = sum(w.get(int(t), 0.0) * v for t, v in query.items())
                 if s > 0:
                     pairs.append((s, i))
+        if edition is not None:  # 和 PgVectorIndex 一樣在取前 k 筆之前過濾
+            pairs = [(s, i) for s, i in pairs if self.chunk_editions[i] == edition]
         pairs.sort(key=lambda p: (-p[0], p[1]))
         pairs = pairs[:k] if k is not None else pairs
         return [
@@ -621,3 +623,298 @@ def test_set_editions_needs_an_existing_table(fake_env, capsys):
     code = bvi.main(["--chunker", "s1", "--limit", "8", "--set-editions"])
     assert code == bvi.EXIT_FAILED
     assert "沒有補上版次" in capsys.readouterr().err
+
+
+# ---------------------------------------------------------------- v3：hybrid、rerank、版本過濾（T39a）
+
+OLD_DOC = "fake:rulebook:0th@2025-01-01"
+# 舊版規則書：和現行版的 PDF_TEXT 用字相近，版本過濾關閉時會和現行版搶名次
+OLD_TEXT = "\n".join(
+    [
+        "MARSH STRIDE 01.01",
+        "glimmer units wade through reeds and pay two tide tokens",
+        "TIDE CHECK 01.02",
+        "roll two pebbles and compare with the moon",
+    ]
+)
+
+
+class FakeScorer:
+    """假的 cross-encoder：分數是題目的詞出現在 chunk 文字裡的次數，同分交給 stable 排序。
+
+    `count_tokens` 是題目與 chunk 的詞數加 3（模擬特殊 token）；超過 `max_length` 的組算被截斷。
+    """
+
+    def __init__(self, max_length: int = 1024) -> None:
+        self.max_length = max_length
+        self.calls = 0
+
+    def score(self, pairs):
+        self.calls += 1
+        out = []
+        for query, text in pairs:
+            words = text.lower().split()
+            out.append(float(sum(words.count(w) for w in query.lower().split())))
+        return out
+
+    def count_tokens(self, pairs):
+        return [count_words(q) + count_words(t) + 3 for q, t in pairs]
+
+
+@pytest.fixture
+def v3_env(fake_env, monkeypatch: pytest.MonkeyPatch):
+    """fake_env 加上一份舊版文件（0th），現行版是 1st，建好 s1／上限 8 的假索引，打分器換成假的。"""
+    write_text_layer(fake_env["root"], _layer(OLD_DOC, OLD_TEXT, edition="0th"))
+    scorer = FakeScorer()
+    monkeypatch.setattr(er, "make_scorer", lambda: scorer)
+    # 用 functools.cache 包起來：fixture 收尾時 er.reset() 會呼叫它的 cache_clear
+    monkeypatch.setattr(er, "current_edition", functools.cache(lambda: "1st"))
+    er.reset()
+    assert bvi.main(["--chunker", "s1", "--limit", "8"]) == bvi.EXIT_OK
+    er.reset()
+    trace = fake_env["root"].parent / "trace.jsonl"
+    monkeypatch.setenv(er.TRACE_ENV, str(trace))
+    return {**fake_env, "scorer": scorer, "trace": trace}
+
+
+def _keys(results) -> list[tuple[str, tuple[tuple[int, int], ...]]]:
+    return [(r["doc"], tuple(tuple(s) for s in r["spans"])) for r in results]
+
+
+def _traces(path: Path) -> list[dict]:
+    return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()]
+
+
+def test_hybrid_fuses_bm25_and_dense_with_rrf(v3_env):
+    query = "pebble moon tide"
+    results = er.hybrid(query, chunker="s1", limit=8)
+    parse_results(results)
+    assert [r["rank"] for r in results] == list(range(1, len(results) + 1))
+
+    # 照 T34 的 RRF（k 60、兩路各 100 筆、向量那一路優先）自己算一次，名次要相同
+    lexical = er.bm25(query, chunker="s1", limit=8)
+    vector = er.dense(query, chunker="s1", limit=8)
+    from rules_lawyer.retrieval import rrf_fuse
+
+    fused = rrf_fuse([_keys(lexical), _keys(vector)], k=60, priority=1)
+    assert _keys(results) == [key for key, _ in fused][: er.TOP_K]
+    # 每筆結果記下兩路的名次
+    for r in results:
+        key = (r["doc"], tuple(tuple(s) for s in r["spans"]))
+        lex = _keys(lexical).index(key) + 1 if key in _keys(lexical) else None
+        assert r["ranks"] == {"lexical": lex, "vector": _keys(vector).index(key) + 1}
+
+
+def test_hybrid_writes_a_trace_without_the_query_text(v3_env):
+    query = "lantern causeway"
+    results = er.hybrid(query, chunker="s1", limit=8)
+    (record,) = _traces(v3_env["trace"])
+    assert record["entry"] == "hybrid"
+    assert record["format"] == er.TRACE_FORMAT
+    assert record["query_sha256"] == er.query_sha256(query)
+    assert record["params"] == {
+        "chunker": "s1",
+        "limit": 8,
+        "lexical": "bm25",
+        "version_filter": False,
+        "rrf_k": 60,
+        "depth": 100,
+    }
+    assert record["routes"] == [
+        [r["ranks"]["lexical"], r["ranks"]["vector"]] for r in results
+    ]
+    assert query not in v3_env["trace"].read_text(encoding="utf-8")
+
+
+def test_hybrid_with_sparse_as_the_lexical_route(v3_env):
+    results = er.hybrid("pebble", chunker="s1", limit=8, lexical="sparse")
+    sparse = er.sparse("pebble", chunker="s1", limit=8)
+    lexical_hits = {
+        key
+        for key, r in zip(_keys(results), results, strict=True)
+        if r["ranks"]["lexical"]
+    }
+    assert lexical_hits == set(_keys(sparse))
+
+
+def test_hybrid_params_change_the_fusion(v3_env):
+    query = "pebble moon tide"
+    shallow = er.hybrid(query, chunker="s1", limit=8, depth=1)
+    # 兩路各取 1 筆，融合後最多 2 筆
+    assert 1 <= len(shallow) <= 2
+    assert er.hybrid(query, chunker="s1", limit=8, rrf_k=0)
+
+
+@pytest.mark.parametrize(
+    "params",
+    [
+        {"lexical": "dense"},
+        {"rrf_k": -1},
+        {"rrf_k": True},
+        {"depth": 0},
+        {"version_filter": "yes"},
+        {"chunker": "s2"},
+    ],
+)
+def test_hybrid_rejects_bad_params(v3_env, params):
+    with pytest.raises(ValueError):
+        er.hybrid("tide", **{"chunker": "s1", "limit": 8, **params})
+
+
+def test_rerank_reorders_dense_candidates_without_dropping_any(v3_env):
+    query = "pebble moon"
+    upstream = er.dense(query, chunker="s1", limit=8)
+    results = er.rerank(query, chunker="s1", limit=8)
+    parse_results(results)
+    # 候選集合不變，只改順序（T32 第 7 節實作檢查 2）
+    assert sorted(_keys(results)) == sorted(_keys(upstream))
+    scores = [r["score"] for r in results]
+    assert scores == sorted(scores, reverse=True)
+    # 分數就是假打分器對（題目，chunk 的 text）打的分數，第 1 名是候選裡分數最高的
+    texts = {(c.doc, ((c.start, c.end),)): c.text for c in er.chunk_set("s1", 8).chunks}
+    expected = FakeScorer().score([(query, texts[k]) for k in _keys(results)])
+    assert scores == expected
+    assert scores[0] == max(
+        FakeScorer().score([(query, texts[k]) for k in _keys(upstream)])
+    )
+    assert scores[0] > scores[-1]
+    # 同分時維持上游的順序
+    for a, b in zip(results, results[1:], strict=False):
+        if a["score"] == b["score"]:
+            assert a["upstream_rank"] < b["upstream_rank"]
+
+
+def test_rerank_over_hybrid_keeps_the_hybrid_candidates(v3_env):
+    query = "tide token reeds"
+    upstream = er.hybrid(query, chunker="s1", limit=8)
+    results = er.rerank(query, chunker="s1", limit=8, upstream="hybrid")
+    assert sorted(_keys(results)) == sorted(_keys(upstream))
+    records = _traces(v3_env["trace"])
+    rerank_record = records[-1]
+    assert rerank_record["entry"] == "rerank"
+    assert rerank_record["params"] == {
+        "chunker": "s1",
+        "limit": 8,
+        "upstream": "hybrid",
+        "version_filter": False,
+        "candidates": 100,
+        "lexical": "bm25",
+        "rrf_k": 60,
+        "depth": 100,
+    }
+    # 每筆結果的兩路名次，和 hybrid 本身給的相同
+    hybrid_routes = {
+        key: [r["ranks"]["lexical"], r["ranks"]["vector"]]
+        for key, r in zip(_keys(upstream), upstream, strict=True)
+    }
+    assert rerank_record["routes"] == [hybrid_routes[key] for key in _keys(results)]
+    assert rerank_record["upstream_ranks"] == [r["upstream_rank"] for r in results]
+    assert rerank_record["pairs"] == len(results)
+    assert rerank_record["truncated"] == 0
+    assert rerank_record["rerank_seconds"] >= 0
+    assert rerank_record["upstream_seconds"] >= 0
+
+
+def test_rerank_counts_truncated_pairs(v3_env, monkeypatch):
+    scorer = FakeScorer(max_length=4)  # 每一組都超過 4 個詞
+    monkeypatch.setattr(er, "make_scorer", lambda: scorer)
+    er.reset()
+    results = er.rerank("tide", chunker="s1", limit=8)
+    (record,) = _traces(v3_env["trace"])
+    assert record["truncated"] == len(results) > 0
+    assert record["routes"] == [None] * len(results)
+
+
+def test_rerank_candidates_limit_the_upstream(v3_env):
+    results = er.rerank("tide", chunker="s1", limit=8, candidates=2)
+    assert len(results) == 2
+    assert {r["upstream_rank"] for r in results} == {1, 2}
+
+
+@pytest.mark.parametrize(
+    "params",
+    [
+        {"upstream": "bm25"},
+        {"lexical": "sparse"},  # upstream 是 dense 時不能給 hybrid 的參數
+        {"rrf_k": 60},
+        {"depth": 100},
+        {"upstream": "hybrid", "lexical": "dense"},
+        {"candidates": 0},
+    ],
+)
+def test_rerank_rejects_bad_params(v3_env, params):
+    with pytest.raises(ValueError):
+        er.rerank("tide", **{"chunker": "s1", "limit": 8, **params})
+
+
+def _docs(results) -> set[str]:
+    return {r["doc"] for r in results}
+
+
+@pytest.mark.parametrize("entry", ["bm25", "dense", "sparse"])
+def test_version_filter_on_single_routes(v3_env, entry):
+    retrieve = getattr(er, entry)
+    query = "pebble moon tide reeds"
+    unfiltered = retrieve(query, chunker="s1", limit=8)
+    filtered = retrieve(query, chunker="s1", limit=8, version_filter=True)
+    parse_results(filtered)
+    assert OLD_DOC in _docs(unfiltered)
+    assert filtered and OLD_DOC not in _docs(filtered)
+    # 過濾只拿掉舊版 chunk，現行版 chunk 的相對順序不變（T32 第 7 節實作檢查 1）
+    current = [k for k in _keys(unfiltered) if k[0] != OLD_DOC]
+    assert _keys(filtered)[: len(current)] == current[: len(_keys(filtered))]
+
+
+def test_version_filter_on_hybrid_and_rerank(v3_env):
+    query = "pebble moon tide reeds"
+    for results in (
+        er.hybrid(query, chunker="s1", limit=8, version_filter=True),
+        er.rerank(query, chunker="s1", limit=8, version_filter=True),
+        er.rerank(query, chunker="s1", limit=8, upstream="hybrid", version_filter=True),
+        er.hybrid(query, chunker="s1", limit=8, lexical="sparse", version_filter=True),
+    ):
+        parse_results(results)
+        assert results and OLD_DOC not in _docs(results)
+    assert OLD_DOC in _docs(er.hybrid(query, chunker="s1", limit=8))
+    records = _traces(v3_env["trace"])
+    assert [r["params"]["version_filter"] for r in records] == [
+        True,
+        True,
+        True,
+        True,
+        False,
+    ]
+
+
+def test_version_filter_needs_a_current_edition(v3_env, monkeypatch):
+    monkeypatch.setattr(er, "current_edition", functools.cache(lambda: None))
+    with pytest.raises(ValueError, match="current_edition"):
+        er.dense("tide", chunker="s1", limit=8, version_filter=True)
+
+
+def test_version_filter_off_keeps_the_t30a_results(v3_env):
+    """不給 version_filter 與給 False 的結果相同（R0、C1 和 v1／v2 的呼叫方式一致）。"""
+    query = "pebble moon"
+    assert er.bm25(query, chunker="s1", limit=8) == er.bm25(
+        query, chunker="s1", limit=8, version_filter=False
+    )
+    assert er.dense(query, chunker="s1", limit=8) == er.dense(
+        query, chunker="s1", limit=8, version_filter=False
+    )
+
+
+def test_trace_is_off_without_the_environment_variable(v3_env, monkeypatch):
+    monkeypatch.delenv(er.TRACE_ENV)
+    er.hybrid("tide", chunker="s1", limit=8)
+    er.rerank("tide", chunker="s1", limit=8)
+    assert not v3_env["trace"].exists()
+
+
+def test_make_scorer_is_the_bge_reranker():
+    """真的打分器只建立物件、不載入模型（模型在第一次打分時才載入）。"""
+    from rules_lawyer.retrieval import BgeReranker, RerankerConfig
+
+    scorer = er.make_scorer()
+    assert isinstance(scorer, BgeReranker)
+    assert scorer.config == RerankerConfig()
+    assert scorer.max_length == 1024
