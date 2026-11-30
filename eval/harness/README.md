@@ -94,17 +94,52 @@ uv run python -m eval.harness score tests/eval_harness/fixtures/example.toml \
 
 ### 健全性檢查：`sanity`
 
-每個必要段落以主要位置的原文（`text[start:end]`）為查詢，排名第 1 的結果讓這個段落「找到」就算命中，量 recall@1。預設門檻 1.0、合格線 0.95（plan.md T15）。
+檢查「索引與檢索器能不能找回自己放進去的東西」，用來分辨檢索器或索引有沒有壞。合格判定是 **chunk 自我檢索**；以答案原文為查詢的段落級 recall@1 照樣算出，但**只當描述性數字，不判合格**。
 
 ```sh
-uv run python -m eval.harness sanity eval/dataset/w40k.toml \
-    --retriever 模組:函式 --text-layers scripts.text_layers:provider
+uv run --group model python -m eval.harness sanity eval/dataset/w40k.toml \
+    --retriever scripts.experiment_retrievers:bm25 --retriever-params '{"chunker": "s1"}' \
+    --text-layers scripts.text_layers:provider \
+    --chunks scripts.experiment_retrievers:chunks --chunks-params '{"chunker": "s1"}'
 ```
 
-- 結束碼：`0` 合格；`1` 不合格，或沒有可以檢查的段落（還沒有 `ready` 的題目）；`2` 參數錯誤、取不到文字層、位置的 `check` 與文字層不符、檢索結果格式不對。
-- 計分單位是必要段落，不是題目：多段答案的題目每段各查一次。
-- 查詢文字是語料原文，只在記憶體裡使用，輸出只有位置與分數。
-- 可用 `--threshold`、`--minimum` 調整門檻與合格線，兩者都列入設定雜湊。
+計分單位是必要段落，不是題目：多段答案的題目每段各算一次。每個必要段落：
+
+1. **目標 chunk**：chunk provider 給的、和主要位置同一份文件的 chunk 裡，完整覆蓋主要位置的那一塊（有好幾塊時取 provider 順序的第一塊）；沒有單一 chunk 完整覆蓋時（段落被切斷），取和主要位置重疊最多的那一塊（定義照 `experiments/2026-11-24-s1-sanity-diagnosis/README.md` 第 2 節）。
+2. **自我檢索（判定合格）**：以目標 chunk 放進索引的文字（provider 給的 `text`）為查詢。第 1 名完整覆蓋目標 chunk 的範圍，或第 1 名讓評測集為這個段落列的某個替代位置覆蓋率 >= `--threshold`，就算命中。命中率 >= `--minimum`（預設 0.95）才合格。
+3. **段落級 recall@1（只當描述）**：以主要位置的原文（`text[start:end]`）為查詢，第 1 名讓這個段落「找到」（主要或替代位置的覆蓋率 >= `--threshold`，預設 1.0）就算找到。這是舊版 sanity 的算法；在 chunk 遠大於段落的切法上（例如 s1），查詢只是 chunk 的一小段，這個數字低不代表檢索器壞了，所以不判合格，留給實驗解讀用。
+
+為什麼改：舊版（`retrieval-sanity@1`）以段落級 recall@1 判定，s1 上三個檢索器都不合格，但原因分析顯示檢索器與索引沒有壞（`experiments/2026-11-24-s1-sanity-diagnosis/README.md`）。
+
+| 參數 | 說明 |
+|---|---|
+| `--retriever`、`--retriever-params`、`--split` | 同 `score` |
+| `--text-layers 模組:函式` | 必填。提供文字層，用來取出段落原文、比對位置的 `check`；真實語料用 `scripts.text_layers:provider` |
+| `--chunks 模組:函式` | 必填。chunk provider：輸入文件 ID，回傳這份文件的 chunk（每個有 `start`、`end`、`text`，mapping 或物件都可以），依文件內的順序；沒有這份文件時回傳 `None`。要和檢索器索引的是**同一組 chunk**，否則自我檢索會對不上。真實語料用 `scripts.experiment_retrievers:chunks`（見 `scripts/README.md`）；假資料用 `tests.eval_harness.retrievers:chunks` |
+| `--chunks-params JSON` | 傳給 chunk provider 的關鍵字參數（JSON 物件），例如 `'{"chunker": "s1"}'`；和 `--retriever-params` 分開給，因為檢索器的參數（`version_filter`、`lexical` 等）provider 不收 |
+| `--threshold` | 段落與替代位置「找到」的覆蓋率門檻；預設 1.0 |
+| `--minimum` | 自我檢索命中率的合格線；預設 0.95 |
+| `--out` | 輸出檔案；沒給就寫到 stdout |
+
+- 沒有給 `--chunks`：參數錯誤（argparse 以結束碼 `2` 結束）。不退回只報段落級數字，避免「合格」有兩種意思。
+- 結束碼：`0` 合格；`1` 不合格（自我檢索命中率低於合格線），或沒有可以檢查的段落（還沒有 `ready` 的題目）；`2` 參數錯誤、取不到文字層或 chunk、chunk 的格式不對、位置的 `check` 與文字層不符、檢索結果格式不對。
+- 段落級 recall@1 不影響結束碼。
+- 近乎逐字重複的 chunk（例如原書重複刊載、10th 與 11th 同文）會讓自我檢索排不到第 1：**不另外容許**，照樣算沒命中；但第 1 名是評測集的替代位置時算命中。沒命中的段落列在輸出的 `self_retrieval.misses` 與 stderr，附第 1 名的位置、目標 chunk 的名次，以及第 1 名的 chunk 和目標 chunk 的字詞差異（`rank1_word_diff`：字詞以 `\w+`、小寫、多重集合計，目標的總詞數、只在目標的詞數、只在第 1 名的詞數；第 1 名不在 chunk provider 裡時是 `null`），讓人判斷是不是重複。
+- 被切斷的段落仍然有目標 chunk（覆蓋最多的那一塊），自我檢索照樣能命中；段落級在門檻 1.0 下一定找不到。和段落重疊的 chunk 一塊都沒有時（切塊漏了文字），算沒命中（`target` 是 `null`）。
+- 查詢文字（段落原文與 chunk 的文字）只在記憶體裡使用，輸出只有位置與分數。
+- `--threshold`、`--minimum`、chunk provider 的名稱與參數都列入設定雜湊。
+
+輸出（JSON）：
+
+| 欄位 | 內容 |
+|---|---|
+| `format` | `rules-lawyer/retrieval-sanity@2`（舊版 `@1` 以段落級 recall@1 判定，欄位不同） |
+| `dataset`、`config`、`config_hash` | 同 `score`；`config` 另有 `chunks`、`chunks_params`、`threshold`、`minimum` |
+| `passages_total` | 必要段落數 |
+| `self_retrieval` | `hits`（命中數）、`hit_rate`、`via_alt`（其中靠替代位置命中的數目）、`misses`（沒命中的段落：位置、目標 chunk、第 1 名、`target_rank`、`rank1_word_diff`） |
+| `paragraph` | 段落級的 `found`、`recall_at_1`（只當描述） |
+| `passed` | 只看 `self_retrieval.hit_rate >= minimum` |
+| `passages` | 逐段：`self_retrieval`（`target` 的範圍、`full`、`passage_coverage`，`hit`、`via`（`target`／`alt`／`null`）、`rank1`、`target_rank`、`rank1_word_diff`）與 `paragraph`（`found`、`coverage`、`rank1`） |
 
 ### 配對比較：`compare`
 

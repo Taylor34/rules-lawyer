@@ -643,7 +643,7 @@ stdout 印出寫入的路徑、段數與每段文件的 token 數；覆寫時另
 
 ### 用途
 
-T30a（v1／v2 實驗）與 T39a（v3 消融實驗）的檢索器進入點，給 `python -m eval.harness score`、`sanity`、`answer` 的 `--retriever` 用。五個函式：
+T30a（v1／v2 實驗）與 T39a（v3 消融實驗）的檢索器進入點，給 `python -m eval.harness score`、`sanity`、`answer` 的 `--retriever` 用；另有給 `sanity` 的 `--chunks` 用的 chunk provider（見本節「用途」最後一項）。五個檢索器函式：
 
 | 函式 | 檢索器 | 需要 |
 |---|---|---|
@@ -667,6 +667,20 @@ T30a（v1／v2 實驗）與 T39a（v3 消融實驗）的檢索器進入點，給
 - 每次回傳 100 筆（`TOP_K`），結果格式是 eval.harness 的檢索結果（`rank`、`doc`、`spans`、`tokens`，另有 `score` 給分析用）。
 - harness 對每一題呼叫一次函式，所以文字層、chunk、BM25 索引、bge-m3 模型與資料庫連線都在第一次呼叫時建立，快取在記憶體裡。
 - 它不是指令列工具，沒有自己的指令；由 `--retriever` 載入。
+- 另有一個 **chunk provider** `scripts.experiment_retrievers:chunks`，給 `python -m eval.harness sanity` 的 `--chunks` 用（真實語料的 chunk 自我檢索，判定方式見 `eval/harness/README.md` 的「健全性檢查：`sanity`」）：
+  - 簽名 `chunks(doc_id, *, chunker="s1", limit=256)`，回傳這份文件用 `chunker`／`limit` 切出來的 `rules_lawyer.ingest.Chunk`（依文件內的順序，有 `start`、`end`、`text`）；語料裡沒有這份文件時回傳 `None`。
+  - `text` 就是 `bm25` 索引、`build_vector_index.py` 寫進 pgvector 的文字（前綴加範圍內的原文），所以自我檢索的查詢和索引的內容相同。
+  - 參數用 `--chunks-params` 給，要和 `--retriever-params` 的 `chunker`、`limit` 相同（`version_filter`、`lexical` 等檢索器才有的參數不要給，provider 不收）。切法不同時自我檢索會對不上，sanity 會不合格。
+  - 切塊與 `bm25` 共用同一份快取（`chunk_set`），同一個程序裡不會切兩次。需要的前提和 `bm25` 相同（文字層、bge-m3 的 tokenizer）。
+
+  ```sh
+  # s1 的 dense 做 sanity（chunk 自我檢索）
+  uv run --group model python -m eval.harness sanity eval/dataset/w40k.toml \
+      --retriever scripts.experiment_retrievers:dense --retriever-params '{"chunker": "s1"}' \
+      --text-layers scripts.text_layers:provider \
+      --chunks scripts.experiment_retrievers:chunks --chunks-params '{"chunker": "s1"}' \
+      --out data/runs/sanity/s1-dense.json
+  ```
 
 ### 前置條件
 
@@ -746,7 +760,7 @@ v3 的 17 個設定與 22 組配對比較的完整指令在 `experiments/2026-11
 
 ### 輸出說明
 
-回傳 eval.harness 的檢索結果（`list[dict]`），不印任何東西。輸出由 harness 寫，只有 ID、範圍、token 數與分數，不含語料原文。
+檢索器函式回傳 eval.harness 的檢索結果（`list[dict]`），`chunks` 回傳一份文件的 `Chunk`（tuple）或 `None`；都不印任何東西。輸出由 harness 寫，只有 ID、範圍、token 數與分數，不含語料原文。
 
 測試（`tests/test_experiment_retrievers.py`）換掉的依賴：`make_token_counter`、`make_embedder`、`open_index`、`make_scorer`、`write_index_meta`、`read_index_meta`，換完呼叫 `reset()` 清掉快取。
 
