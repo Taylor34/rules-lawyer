@@ -53,7 +53,8 @@ jobs:
         env:
           # 連不上 pgvector 時算失敗，不准跳過（tests/retrieval/conftest.py）
           RULES_LAWYER_REQUIRE_PGVECTOR: "1"
-        run: uv run pytest
+        # -rs：在摘要列出每個 skipped 的原因，看得出哪些測試沒跑、為什麼
+        run: uv run pytest -rs
 
   protected-paths:
     name: 受保護路徑檢查

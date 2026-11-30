@@ -66,7 +66,7 @@ flowchart TD
 | 安裝依賴 | `uv sync --locked` | `uv.lock` 與 `pyproject.toml` 不一致時直接失敗，不會自動更新 lock |
 | lint | `uv run ruff check --output-format=github .` | 違規會以 annotation 標在 PR 的 diff 上 |
 | 啟動 pgvector | `docker compose up -d --wait --wait-timeout 180 pgvector` | 用 repo 的 `docker-compose.yml`，細節見 4.3 |
-| 測試 | `uv run pytest`，環境變數 `RULES_LAWYER_REQUIRE_PGVECTOR=1` | 跑 `tests/` 全部測試（`corpus` marker 預設不選）；連不上 pgvector 時算失敗 |
+| 測試 | `uv run pytest -rs`，環境變數 `RULES_LAWYER_REQUIRE_PGVECTOR=1` | 跑 `tests/` 全部測試（`corpus` marker 預設不選）；連不上 pgvector 時算失敗；`-rs` 在摘要列出每個 skipped 的原因 |
 
 ### 4.1 ruff 的範圍
 
@@ -207,7 +207,7 @@ flowchart TD
 uv sync --locked
 uv run ruff check .
 docker compose up -d --wait pgvector       # 用 .env 的設定；已經在跑就不會重建
-RULES_LAWYER_REQUIRE_PGVECTOR=1 uv run pytest
+RULES_LAWYER_REQUIRE_PGVECTOR=1 uv run pytest -rs
 ```
 
 - 設了 `RULES_LAWYER_REQUIRE_PGVECTOR=1`，本機忘了啟動 pgvector 時會失敗而不是 skip，和 CI 相同。不設時連不上就 skip。
@@ -216,7 +216,7 @@ RULES_LAWYER_REQUIRE_PGVECTOR=1 uv run pytest
 ```sh
 export POSTGRES_PASSWORD="$(openssl rand -hex 24)" PGVECTOR_PORT=55432
 docker compose -p rlci up -d --wait pgvector
-RULES_LAWYER_REQUIRE_PGVECTOR=1 uv run pytest
+RULES_LAWYER_REQUIRE_PGVECTOR=1 uv run pytest -rs
 docker compose -p rlci down -v             # 刪掉這個 project 的容器與 volume
 ```
 
