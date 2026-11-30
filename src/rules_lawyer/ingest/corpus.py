@@ -71,6 +71,8 @@ class Corpus:
     heading_pattern: str | None = None
     # 消融選項「合併 datasheet 的相鄰小區段」的段落名單（[chunking] merge_sections）；沒有設定時是空的
     merge_sections: tuple[str, ...] = ()
+    # 現行版的版次（[corpus] current_edition），版本過濾用它決定要留下哪一版；沒有設定時是 None
+    current_edition: str | None = None
 
 
 def _required(table: dict[str, Any], key: str, where: str) -> str:
@@ -171,6 +173,12 @@ def load_corpus(path: Path) -> Corpus:
     if len(set(merge_sections)) != len(merge_sections):
         raise CorpusConfigError(f"{where} 有重複的段落名稱")
 
+    current_edition = corpus.get("current_edition")
+    if current_edition is not None and (
+        not isinstance(current_edition, str) or not current_edition
+    ):
+        raise CorpusConfigError(f"{path} 的 [corpus] current_edition 要是非空字串")
+
     return Corpus(
         name=_required(corpus, "name", f"{path} 的 [corpus]"),
         data_root=_required(corpus, "data_root", f"{path} 的 [corpus]"),
@@ -178,4 +186,5 @@ def load_corpus(path: Path) -> Corpus:
         csv_sources=tuple(csv_sources),
         heading_pattern=heading_pattern,
         merge_sections=tuple(merge_sections),
+        current_edition=current_edition,
     )

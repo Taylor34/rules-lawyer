@@ -728,10 +728,11 @@ uv run --group model python -m eval.harness score eval/dataset/w40k.toml \
 - 切塊、token 的算法、embedding 的設定和 `experiment_retrievers.py` 共用同一份程式（`chunk_set`、`EMBEDDING`）。
 - embedding：`BAAI/bge-m3`、fp16、`max_length` 512、`batch_size` 32（512 × 32 = 16,384，是 T16 實測建議的單一 batch 上限）。chunk 最多 256 個 token（不含特殊 token），所以預期沒有 chunk 被截斷。
 - 寫入用 T28 的 `PgVectorIndex.build`（DROP 再 CREATE，一個 transaction），表不存 chunk 的文字。建完在表的 COMMENT 寫入切塊器、上限、chunk 數、chunk 集合的雜湊與 embedding 設定。
+- 版本過濾（T36）：建表時把每個 chunk 所屬文件的版次寫進 `edition` 欄位。版次來自文字層紀錄的 `edition`，現行版來自 `corpora/w40k/corpus.toml` 的 `[corpus] current_edition`。T36 之前建的表沒有這個欄位，用 `--set-editions` 補。
 
 ### 前置條件
 
-- 本機 GPU（bge-m3 fp16 約 1.1GB VRAM）與已下載到 HF 快取的 `BAAI/bge-m3`；用 `uv run --group model` 執行。
+- 本機 GPU（bge-m3 fp16 約 1.1GB VRAM）與已下載到 HF 快取的 `BAAI/bge-m3`；用 `uv run --group model` 執行。`--set-editions` 不算 embedding，不需要 GPU 與 `--group model`。
 - pgvector 服務在執行（`docker compose up -d`），`.env` 有連線設定。
 - 文字層已經抽到 `data/w40k/text/`（或 `RULES_LAWYER_TEXT_ROOT` 指定的目錄）。
 
@@ -742,6 +743,7 @@ uv run --group model python scripts/build_vector_index.py --chunker s1
 uv run --group model python scripts/build_vector_index.py --chunker f2 --limit 99 \
     --out data/runs/v1v2/index/chunks_f2_99.json
 uv run --group model python scripts/build_vector_index.py --chunker s1_merge   # 表 chunks_s1_merge_256
+uv run python scripts/build_vector_index.py --chunker s1 --set-editions         # 替舊的表補版次
 ```
 
 | 參數 | 說明 |
@@ -749,6 +751,7 @@ uv run --group model python scripts/build_vector_index.py --chunker s1_merge   #
 | `--chunker s1\|f2\|s1_noprefix\|s1_noheading\|s1_merge` | 必填。`s1` 是切塊器 B，`f2` 是切塊器 A；`s1_noprefix`（不加文件層的前綴）、`s1_noheading`（接續的塊不重複標題行）、`s1_merge`（合併 datasheet 的相鄰小區段）是 S1 開一個消融選項，意思見「experiment_retrievers.py」一節的「用途」。表名照同一個規則，例如 `chunks_s1_noprefix_256` |
 | `--limit N` | chunk 的 token 上限（含前綴），預設 256 |
 | `--out 檔案` | 另外把統計寫成 JSON（欄位同下方的 stdout），不含語料原文 |
+| `--set-editions` | 不重建：替 `--chunker`、`--limit` 指定的那張已經建好的表補上（或重寫）`edition` 欄位，不重算向量。表不存在、表的設定和參數對不上、或表裡有文件不在文字層目錄時，不修改並以結束碼 3 結束 |
 
 全語料（3,228 份文件）一組約 2 分鐘（RTX 3060；切塊約 15–25 秒，其餘是 embedding 與寫入）。
 
@@ -758,13 +761,20 @@ uv run --group model python scripts/build_vector_index.py --chunker s1_merge   #
 
 有任何 chunk 被 embedding 截斷時不寫入資料庫（控制變因 10 要求是 0），舊的表保持原狀。
 
+`--set-editions` 可以重跑：每次都依文字層的紀錄重寫整欄 `edition`，結果相同；向量、chunk 的位置與表的 COMMENT 不動。在一個 transaction 裡完成，失敗時 rollback。
+
 ### 輸出說明
 
 stdout 依序印出：表名、切塊器與上限、chunk 數、chunk 集合的雜湊（`rules_lawyer.ingest.chunk_set_sha256`）、超過上限的塊數、token 數的平均／中位數／p90／最大、文字層的總雜湊、embedding 被截斷的 chunk 數，最後是「已寫入，耗時 N 秒」。embedding 的進度印在 stderr。
 
-結束碼：`0` 已寫入；`1` 有 chunk 被截斷，沒有寫入；`2` 參數錯誤（例如 `--limit` 不是正整數）。
+寫入之後多印兩種行：每個版次一行「版次 11th：N 份文件、M 個 chunk」，以及「現行版 11th：留下 N 份文件，排除 M 份」（版本過濾開啟時留下與排除的文件數）。
+
+`--set-editions` 只印表名、「已補上版次（沒有重算向量）：N 個 chunk」與上面兩種行。
+
+結束碼：`0` 已寫入；`1` 有 chunk 被截斷，沒有寫入；`2` 參數錯誤（例如 `--limit` 不是正整數）；`3` `--set-editions` 沒有補上（原因印在 stderr）。
 
 ### 會改動的外部物件
 
 - pgvector：`rules_lawyer` schema 的 `chunks_<chunker>_<limit>` 這張表（DROP 再 CREATE，並設定 COMMENT）；schema 或 `vector` extension 不存在時建立。
+- `--set-editions`：同一張表新增 `edition` 欄位（已經有就不新增）並重寫整欄的值，其他欄位不動。
 - 有給 `--out` 時寫那個檔案。

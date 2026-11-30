@@ -10,6 +10,9 @@
 - `pgvector.py`：把 chunk 的 dense（`vector`）與 sparse（`sparsevec`）向量存進 pgvector，
   以精確搜尋檢索（`PgVectorIndex`），以及 chunk 檢索器（`PgVectorRetriever`）。
 
+- `version_filter.py`：版本過濾（T36）共用的查表與檢查（`chunk_editions`、`check_edition`）；
+  過濾本身寫在各路的檢索器裡，檢索前只留指定版次的 chunk。
+
 依賴方向：retrieval 不得 import mcp_server（見 CLAUDE.md）。
 """
 
@@ -73,6 +76,7 @@ from .rerank import (
     Scorer,
     text_lookup,
 )
+from .version_filter import check_edition, chunk_editions
 
 __all__ = [
     "DEFAULT_STOPWORDS",
@@ -125,4 +129,6 @@ __all__ = [
     "VectorChunk",
     "connect",
     "connection_settings",
+    "check_edition",
+    "chunk_editions",
 ]

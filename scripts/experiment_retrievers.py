@@ -153,6 +153,18 @@ def layers() -> tuple[TextLayer, ...]:
 
 
 @functools.cache
+def edition_of() -> dict[str, str]:
+    """文件 ID → 版次，從文字層紀錄的 `edition` 欄位建出來（T36 的版本過濾用）。"""
+    return {layer.doc: layer.record["edition"] for layer in layers()}
+
+
+@functools.cache
+def current_edition() -> str | None:
+    """語料設定的現行版（`[corpus] current_edition`）；沒有設定時是 None。"""
+    return load_corpus(CORPUS).current_edition
+
+
+@functools.cache
 def heading_pattern() -> str | None:
     return load_corpus(CORPUS).heading_pattern
 
@@ -324,6 +336,8 @@ def reset() -> None:
         token_counter,
         embedder,
         layers,
+        edition_of,
+        current_edition,
         heading_pattern,
         merge_sections,
         chunk_set,

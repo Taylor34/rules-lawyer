@@ -5,12 +5,15 @@
     uv run --group model python scripts/build_vector_index.py --chunker s1
     uv run --group model python scripts/build_vector_index.py --chunker f2 --limit 99
     uv run --group model python scripts/build_vector_index.py --chunker s1_merge
+    uv run python scripts/build_vector_index.py --chunker s1 --set-editions
 
 - 切塊、token 的算法、embedding 的設定都和 `scripts/experiment_retrievers.py` 共用同一份程式，
   檢索時（`dense`、`sparse`）用的就是這裡建的表：`rules_lawyer.chunks_<chunker>_<limit>`。
 - 表用 T28 的 `PgVectorIndex.build`：在一個 transaction 裡 DROP 再 CREATE，重跑會得到同樣的表。
   建完在表的 COMMENT 寫入切塊器、上限、chunk 數、chunk 集合的雜湊與 embedding 設定，檢索時比對。
 - 有任何 chunk 被 embedding 截斷時（控制變因 10 要求是 0）不寫入資料庫，以結束碼 1 結束。
+- 版本過濾（T36）：建表時把每個 chunk 所屬文件的版次寫進 `edition` 欄位，版次來自文字層紀錄的
+  `edition`。T36 之前建的表沒有這個欄位，用 `--set-editions` 補：只補欄位，不重算向量、不需要 GPU。
 - 輸出只有統計數字與雜湊，不含語料原文；表裡也不存 chunk 的文字。
 """
 
@@ -39,6 +42,7 @@ ENCODE_SLICE = 4096
 EXIT_OK = 0
 EXIT_TRUNCATED = 1
 EXIT_USAGE = 2
+EXIT_FAILED = 3
 
 
 def nearest_rank(values: Sequence[int], q: float) -> int:
@@ -108,11 +112,50 @@ def build(chunker: str, limit: int) -> tuple[int, dict[str, Any]]:
         report["written"] = False
         return EXIT_TRUNCATED, report
     index = er.open_index(name)
-    index.build(chunks.chunks, dense=dense, sparse=sparse)
+    index.build(chunks.chunks, dense=dense, sparse=sparse, edition_of=er.edition_of())
     er.write_index_meta(index, er.index_meta(chunks))
     report["written"] = True
+    report["editions"] = edition_report(index)
+    report["current_edition"] = er.current_edition()
     report["seconds"] = round(time.perf_counter() - started, 1)
     return EXIT_OK, report
+
+
+def edition_report(index: Any) -> dict[str, dict[str, int]]:
+    """每個版次的文件數與 chunk 數；還沒有版次的 chunk 歸在「（沒有版次）」。"""
+    return {
+        "（沒有版次）" if edition is None else edition: counts
+        for edition, counts in index.editions().items()
+    }
+
+
+def set_editions(chunker: str, limit: int) -> dict[str, Any]:
+    """替已經建好的表補上版次，不重算向量。表不存在、設定對不上或對照表缺文件時丟出例外。"""
+    name = er.table_name(chunker, limit)
+    index = er.open_index(name)
+    er.check_index(index, chunker, limit)
+    written = index.set_editions(er.edition_of())
+    return {
+        "table": f"{er.DEFAULT_SCHEMA}.{name}",
+        "chunker": chunker,
+        "limit": limit,
+        "chunks": written,
+        "editions": edition_report(index),
+        "current_edition": er.current_edition(),
+    }
+
+
+def print_editions(report: dict[str, Any]) -> None:
+    """印出每個版次的文件數與 chunk 數，以及版本過濾開啟時留下與排除的文件數。"""
+    editions = report["editions"]
+    for edition in sorted(editions):
+        counts = editions[edition]
+        print(f"版次 {edition}：{counts['docs']} 份文件、{counts['chunks']} 個 chunk")
+    current = report["current_edition"]
+    if current is not None:
+        kept = editions.get(current, {"docs": 0})["docs"]
+        excluded = sum(c["docs"] for e, c in editions.items() if e != current)
+        print(f"現行版 {current}：留下 {kept} 份文件，排除 {excluded} 份")
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -135,12 +178,29 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument(
         "--out", type=Path, default=None, help="另外把統計寫成 JSON 檔（不含語料原文）"
     )
+    parser.add_argument(
+        "--set-editions",
+        action="store_true",
+        help="不重建：替已經建好的表補上 edition 欄位（版本過濾用），不重算向量、不需要 GPU",
+    )
     args = parser.parse_args(argv)
     try:
         er.check_params(args.chunker, args.limit)
     except ValueError as error:
         print(f"參數錯誤：{error}", file=sys.stderr)
         return EXIT_USAGE
+
+    if args.set_editions:
+        try:
+            report = set_editions(args.chunker, args.limit)
+        except (RuntimeError, ValueError) as error:
+            print(f"沒有補上版次：{error}", file=sys.stderr)
+            return EXIT_FAILED
+        print(f"表：{report['table']}")
+        print(f"已補上版次（沒有重算向量）：{report['chunks']} 個 chunk")
+        print_editions(report)
+        write_report(args.out, report)
+        return EXIT_OK
 
     code, report = build(args.chunker, args.limit)
     print(f"表：{report['table']}")
@@ -157,13 +217,19 @@ def main(argv: Sequence[str] | None = None) -> int:
     if code == EXIT_TRUNCATED:
         print("有 chunk 被截斷，沒有寫入資料庫", file=sys.stderr)
     else:
+        print_editions(report)
         print(f"已寫入，耗時 {report['seconds']} 秒")
-    if args.out is not None:
-        args.out.parent.mkdir(parents=True, exist_ok=True)
-        args.out.write_text(
-            json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
-        )
+    write_report(args.out, report)
     return code
+
+
+def write_report(path: Path | None, report: dict[str, Any]) -> None:
+    if path is None:
+        return
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(
+        json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
+    )
 
 
 if __name__ == "__main__":
