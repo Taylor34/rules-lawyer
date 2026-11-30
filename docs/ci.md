@@ -3,7 +3,7 @@
 本文件說明 `.github/workflows/ci.yml` 做了什麼、為什麼這樣做，以及目前擋不住什麼。
 
 - 檢查腳本的參數與輸出格式見 [scripts/README.md](../scripts/README.md) 的 `check_protected_paths.py` 一節，這裡不重複。
-- 內容依 2026-11-17 的 `develop`（PR #32 合併後）撰寫。修改 CI 時請一併更新本文件。
+- 內容依 2026-11-17 的 `develop`（PR #32 合併後）撰寫；第 4 節的 pgvector、第 6.4 節與第 7 節依 2026-11-30 加上 pgvector 服務的變更更新。修改 CI 時請一併更新本文件。
 
 ## 1. 定位
 
@@ -11,7 +11,7 @@ CI 在本專案有兩個角色：
 
 | 角色 | 對應 job | 說明 |
 |---|---|---|
-| 品質檢查 | `test` | 跑 ruff 與 pytest，確認程式碼可安裝、通過 lint 與測試 |
+| 品質檢查 | `test` | 跑 ruff 與 pytest（含 pgvector 服務），確認程式碼可安裝、通過 lint 與測試 |
 | 評測集保護的伺服器端檢查 | `protected-paths` | 檢查 PR 是否讓 bot 動到受保護路徑 |
 
 第二個角色是本專案特有的。handler 的目標是讓測試通過，而 recall@k 由評測集計算；agent 若能改評測集，就能在不改善檢索的情況下拉高分數。因此保護分成兩層：
@@ -43,7 +43,8 @@ flowchart TD
     T1 --> T2[安裝 uv 0.13.7]
     T2 --> T3[uv sync --locked]
     T3 --> T4[ruff check]
-    T4 --> T5[pytest]
+    T4 --> T4b[docker compose 啟動 pgvector<br>等到 healthy]
+    T4b --> T5[pytest<br>RULES_LAWYER_REQUIRE_PGVECTOR=1]
 
     P --> P1[checkout 完整歷史]
     P1 --> P2[git diff：變更檔案清單<br>git log：commit 作者清單]
@@ -64,7 +65,8 @@ flowchart TD
 | 安裝 uv | `astral-sh/setup-uv@v10.3.3`，uv `0.13.7` | setup-uv 沒有浮動的 major tag，必須寫完整版本；uv 版本與本機一致 |
 | 安裝依賴 | `uv sync --locked` | `uv.lock` 與 `pyproject.toml` 不一致時直接失敗，不會自動更新 lock |
 | lint | `uv run ruff check --output-format=github .` | 違規會以 annotation 標在 PR 的 diff 上 |
-| 測試 | `uv run pytest` | 跑 `tests/` 全部測試 |
+| 啟動 pgvector | `docker compose up -d --wait --wait-timeout 180 pgvector` | 用 repo 的 `docker-compose.yml`，細節見 4.3 |
+| 測試 | `uv run pytest`，環境變數 `RULES_LAWYER_REQUIRE_PGVECTOR=1` | 跑 `tests/` 全部測試（`corpus` marker 預設不選）；連不上 pgvector 時算失敗 |
 
 ### 4.1 ruff 的範圍
 
@@ -82,12 +84,39 @@ flowchart TD
 | `tests/test_check_protected_paths.py` | 受保護路徑檢查腳本本身的規則 |
 | `tests/test_export_pipeline_log.py` | pipeline 行為數據匯出腳本 |
 | `tests/eval_harness/` | 評測集的 schema、loader、validator、位置計算、CLI |
-| `tests/ingest/` | PDF 與 Wahapedia CSV 的文字層抽取 |
+| `tests/ingest/` | PDF 與 Wahapedia CSV 的文字層抽取、切塊 |
+| `tests/generation/` | 生成器介面、假 adapter、Ollama 與 Anthropic adapter（都不連外部服務） |
+| `tests/retrieval/` | BM25、embedding 的純數學部分、hybrid、rerank、pgvector 的向量格式；需要 pgvector 的見 4.3 |
 
-共約 260 個測試函式。兩個特性：
+2026-11-30 收集到約 1,200 個測試（含參數化）。三個特性：
 
-- **全部使用自己寫的假資料**。真實語料放在 `data/`，不進版控，CI 上也沒有。
-- **不需要 GPU 與模型**。之後 embedding（T27）的純數學測試在 CI 跑，模型整合測試只在本機跑。
+- **全部使用自己寫的假資料**。真實語料放在 `data/`，不進版控，CI 上也沒有。需要真實語料的測試標了 `corpus` marker，預設不選。
+- **不需要 GPU 與模型**。embedding 的純數學測試在 CI 跑；模型整合測試（`tests/retrieval/test_embedding_model.py`、`tests/retrieval/test_rerank_model.py`）需要 FlagEmbedding 與 GPU，CI 沒有安裝 `model` 依賴群組，這兩個檔案在 CI 維持 skip。
+- **需要 pgvector 的測試在 CI 會執行**（4.3）。
+
+### 4.3 pgvector
+
+**怎麼啟動**
+
+- 「啟動 pgvector」步驟直接用 repo 的 `docker-compose.yml` 啟動 `pgvector` 服務，image 版本、初始化參數（`POSTGRES_INITDB_ARGS`）、healthcheck 都和本機用同一份設定，`ci.yml` 裡不另外寫 image 版本。
+- 密碼是每次 run 用 `openssl rand -hex 24` 臨時產生的 CI 專用值：先 `::add-mask::`（log 裡顯示成 `***`），再寫進 `$GITHUB_ENV`，讓 compose 與後面的 pytest 步驟讀得到。repo 裡沒有密碼，也不用 secret；runner 上沒有 `.env`，連線設定全部來自環境變數（`rules_lawyer.retrieval.connection_settings`），使用者、資料庫、連接埠用預設值（`rules_lawyer`、`rules_lawyer`、5432）。
+- `--wait` 等到 healthcheck 回報 healthy 才結束；逾時（180 秒）或 unhealthy 時印出 `docker compose ps -a` 與容器 log，步驟失敗，pytest 不會執行。
+- runner 用完即丟，不需要 `docker compose down`。
+
+**哪些測試因此會在 CI 執行**
+
+| 測試檔 | 內容 |
+|---|---|
+| `tests/retrieval/test_pgvector_golden.py` | dense、sparse 的精確搜尋與 golden 一致、重建、接 eval harness（T28） |
+| `tests/retrieval/test_version_filter.py` | dense、sparse 兩路的版本過濾，以及接在過濾後的 hybrid、rerank（T36）；BM25 的部分不需要資料庫 |
+
+這兩個檔案的 `conn` fixture 在 `tests/retrieval/conftest.py`，每個測試模組在自己的 schema 裡建表、結束後刪掉，不碰正式索引的 schema。
+
+**不准跳過**
+
+- `conn` 連不上時，預設把用到它的測試 skip（原因寫「連不上 pgvector」，`-rs` 看得到），沒有開資料庫的環境照樣能跑其他測試。
+- 環境變數 `RULES_LAWYER_REQUIRE_PGVECTOR=1` 時改成失敗（測試結果是 error）。CI 的 pytest 步驟有設，所以 pgvector 沒有啟動或連不上時 CI 是紅燈，不會以 skipped 綠燈通過。
+- 變數只接受不設定、空字串、`0`、`1`，其他值（例如 `true`）一律讓這些測試失敗，避免以為打開了開關、其實沒有。
 
 也就是說，CI 綠燈代表「程式邏輯在假資料上正確」，不代表「在真實語料上的檢索品質沒有退步」。後者要靠本機的評測。
 
@@ -161,6 +190,10 @@ flowchart TD
 | commit 訊息格式、`Asana-Task` trailer、分支命名 | 沒有 |
 | 評測集內容（`eval/dataset/w40k.toml`）的 validator | 沒有；validator 的位置檢查需要文字層，而文字層不在 CI |
 | `develop` → `main` 的 PR | 不觸發 CI |
+| 需要模型與 GPU 的測試（`model` marker） | 沒有；CI 沒有 GPU，也不裝 `model` 依賴群組，這些測試在 CI 是 skipped |
+| 需要真實語料的測試（`corpus` marker） | 沒有；語料不進版控，預設不選 |
+
+需要 pgvector 的測試原本也在這張表裡（CI 沒有資料庫，整個檔案 skip）；2026-11-30 起在 CI 執行，見 4.3。
 
 ### 6.5 其他
 
@@ -173,7 +206,18 @@ flowchart TD
 ```sh
 uv sync --locked
 uv run ruff check .
-uv run pytest
+docker compose up -d --wait pgvector       # 用 .env 的設定；已經在跑就不會重建
+RULES_LAWYER_REQUIRE_PGVECTOR=1 uv run pytest
+```
+
+- 設了 `RULES_LAWYER_REQUIRE_PGVECTOR=1`，本機忘了啟動 pgvector 時會失敗而不是 skip，和 CI 相同。不設時連不上就 skip。
+- 想完全照 CI 的條件（全新的資料庫、臨時密碼），另開一個 compose project 與連接埠，不碰本機的資料：
+
+```sh
+export POSTGRES_PASSWORD="$(openssl rand -hex 24)" PGVECTOR_PORT=55432
+docker compose -p rlci up -d --wait pgvector
+RULES_LAWYER_REQUIRE_PGVECTOR=1 uv run pytest
+docker compose -p rlci down -v             # 刪掉這個 project 的容器與 volume
 ```
 
 `protected-paths` job（檢查目前分支相對 `origin/develop` 的變更）：
@@ -198,3 +242,5 @@ gh pr checks <PR 編號>
 | 新增 bot 帳號 | `.github/protected-paths.json`、本文件 5.2 |
 | 升級 uv | `ci.yml` 的 `version`、`pyproject.toml` 的 `build-system`、`uv.lock` |
 | 新增 job 或檢查項目 | `ci.yml` 開頭的註解、本文件第 3、4、6.4 節 |
+| 升級 pgvector image、改 `docker-compose.yml` 的 `pgvector` 服務 | 只改 `docker-compose.yml`（CI 直接用它）；改了環境變數名稱或 healthcheck 時，確認 `ci.yml` 的「啟動 pgvector」步驟與本文件 4.3 |
+| 新增需要 pgvector 的測試 | 用 `tests/retrieval/conftest.py` 的 `conn` fixture（放在 `tests/retrieval/` 底下），才會套用「不准跳過」；本文件 4.3 的表 |
