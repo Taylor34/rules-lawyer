@@ -12,6 +12,9 @@
 
 - `version_filter.py`：版本過濾（T36）共用的查表與檢查（`chunk_editions`、`check_edition`）；
   過濾本身寫在各路的檢索器裡，檢索前只留指定版次的 chunk。
+- `search.py`：組出可直接查詢的檢索器（T42），設定是 v3 的預設 C8（hybrid、rerank、版本過濾全開）：
+  `load_searcher` 讀真實資料、`build_searcher` 組裝（測試用假的依賴），回傳 `RuleSearcher`，
+  結果補上版次與 chunk 的文字。MCP server 只呼叫這裡。
 
 依賴方向：retrieval 不得 import mcp_server（見 CLAUDE.md）。
 """
@@ -76,6 +79,13 @@ from .rerank import (
     Scorer,
     text_lookup,
 )
+from .search import (
+    DEFAULT_SEARCH_K,
+    RuleSearcher,
+    SearchSettings,
+    build_searcher,
+    load_searcher,
+)
 from .version_filter import check_edition, chunk_editions
 
 __all__ = [
@@ -129,6 +139,11 @@ __all__ = [
     "VectorChunk",
     "connect",
     "connection_settings",
+    "DEFAULT_SEARCH_K",
+    "RuleSearcher",
+    "SearchSettings",
+    "build_searcher",
+    "load_searcher",
     "check_edition",
     "chunk_editions",
 ]

@@ -17,6 +17,10 @@ dependencies = [
   # 雲端生成 adapter（T37 起，rules_lawyer.generation.anthropic_api）。官方 SDK，版本固定；
   # 2026-11-24 查證為 PyPI 最新版。這版的 messages.create 已沒有 temperature、top_p、top_k 參數。
   "anthropic==2.13.0",
+  # MCP server（T42 起，rules_lawyer.mcp_server）。官方 Python SDK，版本固定；2026-11-30 查證為 PyPI 最新版
+  # （2026-10-02 發布，classifiers 列出 Python 3.14）。2.x 的 FastMCP 已改名為 mcp.server.mcpserver.MCPServer。
+  # mcp_server 也直接用到它的依賴 pydantic（工具參數的 Field）。
+  "mcp==2.3.0",
 ]
 
 [dependency-groups]
