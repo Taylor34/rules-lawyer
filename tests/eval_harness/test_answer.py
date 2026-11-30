@@ -407,6 +407,8 @@ def run_top_k(
         retrieve=retrieve or retrievers.lexical,
         text_layers=fakes.provider,
         now=lambda: FIXED_NOW,
+        # 檢索耗時是牆鐘時間，固定下來才能比較兩次的輸出（T41）
+        timer=lambda: 0.0,
     )
 
 

@@ -4,8 +4,8 @@
 
 - 檢索次數：閉卷是 0，簡易生成（固定一次檢索）是 1，agent 是逐題實際執行的次數；
   正確段落對照組不檢索也不算 0（段落是直接給的），記成 `None`。
-- 延遲：`latency_s` 一律只含模型請求（agent 是各回合加總）。檢索耗時只有 agent 的輸出有
-  （`retrieval_latency_s`）；`answer` 的輸出沒有記錄，是 `None`。
+- 延遲：`latency_s` 一律只含模型請求（agent 是各回合加總）。檢索耗時另記在 `retrieval_latency_s`：
+  agent 與 T41 之後的簡易生成（`answer --retriever`）有；閉卷、對照組與 T41 之前的 `answer` 輸出是 `None`。
 - 成本：有給單價（美元／百萬 token）時才算，`prompt_tokens × input + completion_tokens × output`。
   thinking 的 token 已算在 `completion_tokens`。快取 token 不是 0 時要依快取單價另外核算，
   所以另外列出 `cache_tokens`。
@@ -67,7 +67,8 @@ def summarize_run(
     ):
         cost = (prompt_tokens * input_price + completion_tokens * output_price) / 1e6
     is_agent = report["format"] == AGENT_FORMAT
-    retrieval_latency = summary["retrieval_latency_s"] if is_agent else None
+    # T41 之前的 answer 輸出沒有這個欄位
+    retrieval_latency = summary.get("retrieval_latency_s")
     cache_creation = _sum_detail(results, "cache_creation_input_tokens")
     cache_read = _sum_detail(results, "cache_read_input_tokens")
     return {

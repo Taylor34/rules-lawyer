@@ -470,7 +470,8 @@ def test_summarize_three_groups(dataset: Dataset, tmp_path, capsys) -> None:
     assert row["cost_usd"] == pytest.approx(
         (row["prompt_tokens"] * 2 + row["completion_tokens"] * 10) / 1e6
     )
-    assert summarize_run(fixed)["retrieval_latency_s"] is None
+    # T41 起簡易生成也記錄檢索耗時（之前的輸出沒有這個欄位，是 None）
+    assert summarize_run(fixed)["retrieval_latency_s"]["mean"] is not None
 
     paths = []
     for name, report in (("c", closed), ("f", fixed), ("a", agentic)):
