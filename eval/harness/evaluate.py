@@ -9,8 +9,11 @@
 
 import hashlib
 import json
+import re
+from collections import Counter
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
+from fractions import Fraction
 from typing import Any
 
 from .schema import Dataset, Passage, Question
@@ -21,6 +24,7 @@ from .scoring import (
     Required,
     Retrieved,
     Span,
+    coverage,
     parse_results,
     score_cutoff,
     threshold_key,
@@ -29,7 +33,7 @@ from .textlayer import TextLayerProvider, span_check
 
 # 輸出格式的版本；格式不相容時才改
 FORMAT = "rules-lawyer/retrieval-eval@1"
-SANITY_FORMAT = "rules-lawyer/retrieval-sanity@1"
+SANITY_FORMAT = "rules-lawyer/retrieval-sanity@2"
 
 # 題目的查詢版本：清楚版、模糊版、英文清楚版（ADR-0001 第 7 節）。分開跑、分開報。
 VARIANTS: dict[str, str] = {
@@ -41,11 +45,15 @@ DEFAULT_VARIANTS = ("clear", "vague")
 DEFAULT_KS = (1, 3, 5, 10)
 DEFAULT_TOKEN_BUDGETS = (512, 1024, 2048)
 
-# 健全性檢查（plan.md T15）：以答案原文為查詢時 recall@1 至少 0.95
+# 健全性檢查的合格線：chunk 自我檢索的命中率至少 0.95（plan.md T15 的數字，判定改成自我檢索）
 SANITY_MINIMUM = 0.95
 
 # 輸入查詢字串，回傳依排名排好的檢索結果
 type Retriever = Callable[[str], Iterable[Any]]
+
+# 輸入文件 ID，回傳這份文件的 chunk（每個有 start、end、text；可以是 mapping 或物件），
+# 依文件內的順序；沒有這份文件時回傳 None。給健全性檢查的自我檢索用。
+type ChunkProvider = Callable[[str], Iterable[Any] | None]
 
 
 def canonical_json(value: Any) -> str:
@@ -253,56 +261,187 @@ def _summarize(
 
 
 class SanityError(ValueError):
-    """健全性檢查無法執行：取不到文字層，或位置與文字層不符。"""
+    """健全性檢查無法執行：取不到文字層或 chunk，或位置與文字層不符。"""
+
+
+@dataclass(frozen=True, slots=True)
+class SanityChunk:
+    """chunk provider 給的一個 chunk：文件 ID、在文字層的 `[start, end)`、放進索引的文字。"""
+
+    doc: str
+    start: int
+    end: int
+    text: str
+
+
+def _doc_chunks(
+    chunks: ChunkProvider, doc: str, cache: dict[str, tuple[SanityChunk, ...]]
+) -> tuple[SanityChunk, ...]:
+    """取一份文件的 chunk（依 provider 給的順序），檢查格式並快取。"""
+    if doc in cache:
+        return cache[doc]
+    raw = chunks(doc)
+    if raw is None:
+        raise SanityError(f"chunk provider 取不到文件 {doc} 的 chunk")
+    parsed: list[SanityChunk] = []
+    for index, item in enumerate(raw):
+        where = f"chunk provider 的文件 {doc} 第 {index} 個 chunk"
+        values = []
+        for name in ("start", "end", "text"):
+            if isinstance(item, Mapping):
+                if name not in item:
+                    raise SanityError(f"{where}：缺少 {name}")
+                values.append(item[name])
+            elif hasattr(item, name):
+                values.append(getattr(item, name))
+            else:
+                raise SanityError(f"{where}：缺少 {name}")
+        start, end, text = values
+        if not _is_int(start) or not _is_int(end) or not 0 <= start <= end:
+            raise SanityError(f"{where}：範圍要是 0 <= start <= end 的整數")
+        if not isinstance(text, str):
+            raise SanityError(f"{where}：text 要是字串")
+        item_doc = (
+            item.get("doc", doc)
+            if isinstance(item, Mapping)
+            else getattr(item, "doc", doc)
+        )
+        if item_doc != doc:
+            raise SanityError(f"{where}：doc 是 {item_doc}，和要的文件不同")
+        parsed.append(SanityChunk(doc=doc, start=start, end=end, text=text))
+    cache[doc] = tuple(parsed)
+    return cache[doc]
+
+
+def _is_int(value: Any) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
+def _overlap(chunk: SanityChunk, span: Span) -> int:
+    return max(0, min(chunk.end, span.end) - max(chunk.start, span.start))
+
+
+def target_chunk(
+    doc_chunks: Sequence[SanityChunk], primary: Span
+) -> SanityChunk | None:
+    """必要段落的目標 chunk（experiments/2026-11-24-s1-sanity-diagnosis/README.md 第 2 節）。
+
+    完整覆蓋主要位置的 chunk 取第一個（provider 的順序）；沒有單一 chunk 完整覆蓋時，
+    取和主要位置重疊最多的那一塊（同樣多取第一個）；沒有任何 chunk 和它重疊時回傳 None。
+    """
+    for chunk in doc_chunks:
+        if chunk.start <= primary.start and chunk.end >= primary.end:
+            return chunk
+    best: SanityChunk | None = None
+    best_overlap = 0
+    for chunk in doc_chunks:
+        amount = _overlap(chunk, primary)
+        if amount > best_overlap:
+            best, best_overlap = chunk, amount
+    return best
+
+
+def _covers(result: Retrieved, span: Span) -> Fraction:
+    return coverage(span, [result])
+
+
+def _word_bag(text: str) -> Counter[str]:
+    return Counter(word.lower() for word in _WORD.findall(text))
+
+
+_WORD = re.compile(r"\w+")
 
 
 def sanity_check(
     dataset: Dataset,
     retrieve: Retriever,
     text_layers: TextLayerProvider,
+    chunks: ChunkProvider,
     config: EvalConfig,
     *,
+    chunks_spec: str,
+    chunks_params: Mapping[str, Any] | None = None,
     threshold: float = 1.0,
     minimum: float = SANITY_MINIMUM,
 ) -> dict[str, Any]:
-    """以答案原文為查詢，量 recall@1（plan.md T15）。
+    """健全性檢查：以 chunk 自我檢索判定合格，段落級 recall@1 只當描述性數字。
 
-    計分單位是必要段落：每個必要段落的主要位置文字（`text[start:end]`）各查一次，
-    排名第 1 的結果讓這個段落「找到」（主要位置或替代位置的覆蓋率 >= `threshold`）就算命中。
-    查詢文字是語料原文，只在記憶體裡用，不寫進輸出。
+    計分單位是必要段落。每個必要段落：
 
-    `config` 只用到 `retriever`、`retriever_params`、`split`，用來算設定雜湊。
+    - **自我檢索（判定合格）**：找出目標 chunk（見 `target_chunk`），以它放進索引的文字
+      （chunk provider 給的 `text`）為查詢。第 1 名完整覆蓋目標 chunk 的範圍，或第 1 名讓
+      評測集的某個替代位置覆蓋率 >= `threshold`，就算命中。命中率 >= `minimum` 才合格。
+    - **段落級 recall@1（描述）**：以主要位置的原文（`text[start:end]`）為查詢，第 1 名讓
+      這個段落「找到」（主要或替代位置的覆蓋率 >= `threshold`）就算找到。不影響合格與否。
+
+    查詢文字（段落原文與 chunk 的文字）只在記憶體裡用，不寫進輸出。
+
+    `config` 只用到 `retriever`、`retriever_params`、`split`；`chunks_spec`、`chunks_params`
+    是 chunk provider 的名稱與參數，一起列入設定雜湊。
     """
     questions = dataset.select(split=config.split)
+    chunk_cache: dict[str, tuple[SanityChunk, ...]] = {}
     passages: list[dict[str, Any]] = []
+    misses: list[dict[str, Any]] = []
     for question in questions:
         for index, passage in enumerate(question.evidence, start=1):
             required = to_required(passage)
             primary = required.primary
             text = _passage_text(text_layers, question.id, index, passage, primary)
+
+            # 段落級（描述性）
             results = parse_results(retrieve(text))
             score = score_cutoff(
                 results, [required], Cutoff(k=1), thresholds=(threshold,)
             )
             passage_score = score.passages[0]
-            passages.append(
-                {
-                    "question": question.id,
-                    "passage": index,
-                    "doc": primary.doc,
-                    "start": primary.start,
-                    "end": primary.end,
-                    "found": passage_score.found[threshold],
-                    "coverage": passage_score.to_json()["coverage"],
-                    "rank1": results[0].to_json() if results else None,
-                }
+            paragraph = {
+                "found": passage_score.found[threshold],
+                "coverage": passage_score.to_json()["coverage"],
+                "rank1": results[0].to_json() if results else None,
+            }
+
+            # 自我檢索（判定）
+            doc_chunks = _doc_chunks(chunks, primary.doc, chunk_cache)
+            target = target_chunk(doc_chunks, primary)
+            self_record = _self_retrieval(
+                retrieve, chunks, chunk_cache, target, primary, required, threshold
             )
-    found = sum(p["found"] for p in passages)
-    recall = found / len(passages) if passages else None
+            record = {
+                "question": question.id,
+                "passage": index,
+                "doc": primary.doc,
+                "start": primary.start,
+                "end": primary.end,
+                "self_retrieval": self_record,
+                "paragraph": paragraph,
+            }
+            passages.append(record)
+            if not self_record["hit"]:
+                misses.append(
+                    {
+                        "question": question.id,
+                        "passage": index,
+                        "doc": primary.doc,
+                        "start": primary.start,
+                        "end": primary.end,
+                        "target": self_record["target"],
+                        "rank1": self_record["rank1"],
+                        "target_rank": self_record["target_rank"],
+                        "rank1_word_diff": self_record["rank1_word_diff"],
+                    }
+                )
+
+    total = len(passages)
+    hits = sum(p["self_retrieval"]["hit"] for p in passages)
+    found = sum(p["paragraph"]["found"] for p in passages)
+    rate = hits / total if total else None
     config_json = {
         "format": SANITY_FORMAT,
         "retriever": config.retriever,
         "retriever_params": dict(config.retriever_params),
+        "chunks": chunks_spec,
+        "chunks_params": dict(chunks_params or {}),
         "split": config.split,
         "threshold": float(threshold),
         "minimum": float(minimum),
@@ -312,11 +451,87 @@ def sanity_check(
         "dataset": dataset_info(dataset, config.split),
         "config": config_json,
         "config_hash": config_hash(config_json),
-        "passages_total": len(passages),
-        "passages_found": found,
-        "recall_at_1": recall,
-        "passed": recall is not None and recall >= minimum,
+        "passages_total": total,
+        "self_retrieval": {
+            "hits": hits,
+            "hit_rate": rate,
+            "via_alt": sum(p["self_retrieval"]["via"] == "alt" for p in passages),
+            "misses": misses,
+        },
+        "paragraph": {
+            "found": found,
+            "recall_at_1": found / total if total else None,
+        },
+        "passed": rate is not None and rate >= minimum,
         "passages": passages,
+    }
+
+
+def _self_retrieval(
+    retrieve: Retriever,
+    chunks: ChunkProvider,
+    chunk_cache: dict[str, tuple[SanityChunk, ...]],
+    target: SanityChunk | None,
+    primary: Span,
+    required: Required,
+    threshold: float,
+) -> dict[str, Any]:
+    """一個必要段落的自我檢索：查詢是目標 chunk 的文字。"""
+    if target is None:
+        return {
+            "target": None,
+            "hit": False,
+            "via": None,
+            "rank1": None,
+            "target_rank": None,
+            "rank1_word_diff": None,
+        }
+    target_span = Span(doc=target.doc, start=target.start, end=target.end)
+    length = primary.end - primary.start
+    target_json = {
+        "doc": target.doc,
+        "start": target.start,
+        "end": target.end,
+        "full": target.start <= primary.start and target.end >= primary.end,
+        "passage_coverage": _overlap(target, primary) / length if length else 0.0,
+    }
+    results = parse_results(retrieve(target.text))
+    rank1 = results[0] if results else None
+    via: str | None = None
+    if rank1 is not None:
+        if _covers(rank1, target_span) == 1:
+            via = "target"
+        elif any(
+            _covers(rank1, alt) >= Fraction(threshold).limit_denominator()
+            for alt in required.alts
+        ):
+            via = "alt"
+    target_rank = next((r.rank for r in results if _covers(r, target_span) == 1), None)
+    # 沒命中時，第 1 名的 chunk 和目標 chunk 差多少字詞，讓人判斷是不是近乎逐字重複
+    word_diff: dict[str, int] | None = None
+    if via is None and rank1 is not None and len(rank1.spans) == 1:
+        start, end = rank1.spans[0]
+        try:
+            rank1_chunks = _doc_chunks(chunks, rank1.doc, chunk_cache)
+        except SanityError:
+            rank1_chunks = ()
+        match = next(
+            (c for c in rank1_chunks if (c.start, c.end) == (start, end)), None
+        )
+        if match is not None:
+            mine, theirs = _word_bag(target.text), _word_bag(match.text)
+            word_diff = {
+                "target_words": sum(mine.values()),
+                "target_only": sum((mine - theirs).values()),
+                "rank1_only": sum((theirs - mine).values()),
+            }
+    return {
+        "target": target_json,
+        "hit": via is not None,
+        "via": via,
+        "rank1": rank1.to_json() if rank1 else None,
+        "target_rank": target_rank,
+        "rank1_word_diff": word_diff,
     }
 
 
@@ -374,12 +589,15 @@ __all__ = [
     "SANITY_FORMAT",
     "SANITY_MINIMUM",
     "VARIANTS",
+    "ChunkProvider",
     "EvalConfig",
     "Retrieved",
     "Retriever",
+    "SanityChunk",
     "SanityError",
     "config_hash",
     "evaluate",
     "hits_from_report",
     "sanity_check",
+    "target_chunk",
 ]

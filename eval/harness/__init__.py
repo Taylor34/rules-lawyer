@@ -4,7 +4,14 @@
 """
 
 from .answer import AnswerConfig, AnswerError, run_answers
-from .evaluate import EvalConfig, Retriever, SanityError, evaluate, sanity_check
+from .evaluate import (
+    ChunkProvider,
+    EvalConfig,
+    Retriever,
+    SanityError,
+    evaluate,
+    sanity_check,
+)
 from .issues import Issue
 from .loader import DatasetError, load_dataset
 from .schema import (
@@ -40,6 +47,7 @@ __all__ = [
     "THRESHOLDS",
     "AnswerConfig",
     "AnswerError",
+    "ChunkProvider",
     "Cutoff",
     "EvalConfig",
     "PairedComparison",

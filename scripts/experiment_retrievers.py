@@ -25,6 +25,8 @@
 - 版本過濾（T36、T39a）：五個進入點都有 `version_filter`（預設 False）。開啟時每一路在取前 k 筆之前
   只留現行版（corpus.toml 的 `current_edition`）文件的 chunk；hybrid 與 rerank 照原本的方式組合。
 - 參數的值照 experiments/2026-11-26-v3/README.md 第 2 節，預設值就是那裡的值。
+- `chunks`：不是檢索器，是 `python -m eval.harness sanity` 的 `--chunks`（chunk provider）：回傳一份文件
+  切出來的 chunk，參數 `chunker`、`limit` 和檢索器相同（用 `--chunks-params` 給）。
 - 追蹤紀錄：環境變數 `RULES_LAWYER_TRACE` 指向一個檔案時，`hybrid` 與 `rerank` 每次查詢在檔尾加一行
   JSON（查詢的 sha256、每筆結果在兩路的名次、rerank 的耗時與被截斷的組數），給實驗報表用。
   harness 的評分輸出只留 `rank`、`doc`、`spans`、`tokens`，耗時也不該進評分輸出（T32 第 7 節第 11 項）。
@@ -284,6 +286,30 @@ def chunk_set(chunker: str = DEFAULT_CHUNKER, limit: int = DEFAULT_LIMIT) -> Chu
     return make_chunks(chunker, limit, layers(), token_counter())
 
 
+@functools.cache
+def chunks_by_doc(
+    chunker: str = DEFAULT_CHUNKER, limit: int = DEFAULT_LIMIT
+) -> dict[str, tuple[Chunk, ...]]:
+    """`chunk_set` 依文件分組（快取），文件內維持切塊的順序。"""
+    grouped: dict[str, list[Chunk]] = {}
+    for chunk in chunk_set(chunker, limit).chunks:
+        grouped.setdefault(chunk.doc, []).append(chunk)
+    return {doc: tuple(items) for doc, items in grouped.items()}
+
+
+def chunks(
+    doc_id: str, *, chunker: str = DEFAULT_CHUNKER, limit: int = DEFAULT_LIMIT
+) -> tuple[Chunk, ...] | None:
+    """chunk provider：給 `python -m eval.harness sanity` 的 `--chunks`。
+
+    回傳 `doc_id` 這份文件用 `chunker`／`limit` 切出來的 chunk（`Chunk` 有 `start`、`end`、`text`，
+    `text` 就是 BM25 與 pgvector 索引的文字）；沒有這份文件時回傳 None。參數要和 `--retriever-params`
+    的 `chunker`、`limit` 相同，自我檢索的查詢才是檢索器索引的那一組 chunk。
+    """
+    check_params(chunker, limit)
+    return chunks_by_doc(chunker, limit).get(doc_id)
+
+
 def text_layers_digest() -> str:
     """文字層的總雜湊（與 ingest 印出的「總雜湊」相同算法，ADR-0001）。"""
     return layers_digest(list(layers()))
@@ -489,6 +515,7 @@ def reset() -> None:
         heading_pattern,
         merge_sections,
         chunk_set,
+        chunks_by_doc,
         bm25_retriever,
         vector_index,
         vector_retriever,

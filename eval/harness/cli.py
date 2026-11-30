@@ -2,7 +2,8 @@
 
     uv run python -m eval.harness validate <評測集檔案>
     uv run python -m eval.harness score <評測集檔案> --retriever 模組:函式
-    uv run python -m eval.harness sanity <評測集檔案> --retriever 模組:函式 --text-layers 模組:函式
+    uv run python -m eval.harness sanity <評測集檔案> --retriever 模組:函式 --text-layers 模組:函式 \
+        --chunks 模組:函式
     uv run python -m eval.harness compare <A.json> <B.json> --k 5
     uv run python -m eval.harness answer <評測集檔案> --adapter ollama
     uv run python -m eval.harness answer <評測集檔案> --retriever 模組:函式 --top-k 5 --text-layers 模組:函式
@@ -137,9 +138,11 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     sanity = commands.add_parser(
         "sanity",
-        help="健全性檢查：以答案原文為查詢的 recall@1",
-        description="每個必要段落以主要位置的原文為查詢，量 recall@1；"
-        f"預設門檻 1.0、合格線 {SANITY_MINIMUM}。合格結束碼 0，不合格 1。",
+        help="健全性檢查：chunk 自我檢索（判定合格），另報段落級 recall@1（只當描述）",
+        description="每個必要段落找出目標 chunk（完整覆蓋主要位置的 chunk；沒有時取覆蓋最多的），"
+        "以它放進索引的文字為查詢，第 1 名是它或評測集的替代位置就算命中；"
+        f"命中率 >= 合格線（預設 {SANITY_MINIMUM}）才合格。段落級 recall@1"
+        "（以主要位置的原文為查詢）照舊算出，但不判合格。合格結束碼 0，不合格 1，無法檢查 2。",
     )
     sanity.add_argument("path", type=Path, help="評測集檔案（TOML）")
     _add_retriever_args(sanity)
@@ -150,16 +153,29 @@ def main(argv: Sequence[str] | None = None) -> int:
         help="提供文字層的函式，用來取出答案原文；真實語料用 scripts.text_layers:provider",
     )
     sanity.add_argument(
+        "--chunks",
+        metavar="模組:函式",
+        required=True,
+        help="chunk provider：輸入文件 ID，回傳這份文件的 chunk（start、end、text），"
+        "要和檢索器索引的是同一組 chunk；真實語料用 scripts.experiment_retrievers:chunks",
+    )
+    sanity.add_argument(
+        "--chunks-params",
+        metavar="JSON",
+        help="傳給 chunk provider 的關鍵字參數（JSON 物件），會列入設定雜湊；"
+        '例如 \'{"chunker": "s1"}\'',
+    )
+    sanity.add_argument(
         "--threshold",
         type=float,
         default=1.0,
-        help="找到的門檻（覆蓋率 >=）；預設 1.0",
+        help="段落與替代位置「找到」的門檻（覆蓋率 >=）；預設 1.0",
     )
     sanity.add_argument(
         "--minimum",
         type=float,
         default=SANITY_MINIMUM,
-        help=f"recall@1 的合格線；預設 {SANITY_MINIMUM}",
+        help=f"自我檢索命中率的合格線；預設 {SANITY_MINIMUM}",
     )
     sanity.add_argument("--out", type=Path, help="輸出檔案；沒給就寫到 stdout")
 
@@ -487,11 +503,18 @@ def _run_sanity(args: argparse.Namespace) -> int:
     try:
         dataset, retrieve, config = _prepare(args, None, None)
         provider = _load_provider(args.text_layers)
+        chunks_params = _parse_params(args.chunks_params, "--chunks-params")
+        chunks = _load_callable(args.chunks, "--chunks")
+        if chunks_params:
+            chunks = functools.partial(chunks, **chunks_params)
         report = sanity_check(
             dataset,
             retrieve,
             provider,
+            chunks,
             config,
+            chunks_spec=args.chunks,
+            chunks_params=chunks_params,
             threshold=args.threshold,
             minimum=args.minimum,
         )
@@ -506,17 +529,51 @@ def _run_sanity(args: argparse.Namespace) -> int:
         print(f"無法檢查：{error}", file=sys.stderr)
         return EXIT_USAGE
     _write_json(report, args.out)
+    _print_sanity_summary(report, args)
+    return EXIT_OK if report["passed"] else EXIT_INVALID
+
+
+def _print_sanity_summary(report: dict[str, Any], args: argparse.Namespace) -> None:
+    """彙總印到 stderr，stdout 只留 JSON。"""
+    err = sys.stderr
     total = report["passages_total"]
     if total == 0:
-        print("健全性檢查：沒有可以檢查的必要段落（ready 的題目）。", file=sys.stderr)
-    else:
-        print(
-            f"健全性檢查：recall@1 = {report['recall_at_1']:.4f}"
-            f"（{report['passages_found']}/{total}，門檻 {args.threshold}，"
-            f"合格線 {args.minimum}）→ {'合格' if report['passed'] else '不合格'}",
-            file=sys.stderr,
-        )
-    return EXIT_OK if report["passed"] else EXIT_INVALID
+        print("健全性檢查：沒有可以檢查的必要段落（ready 的題目）→ 不合格。", file=err)
+        return
+    own = report["self_retrieval"]
+    paragraph = report["paragraph"]
+    print(
+        f"健全性檢查：自我檢索命中 {own['hits']}/{total} = {own['hit_rate']:.4f}"
+        f"（其中替代位置 {own['via_alt']}，合格線 {args.minimum}）"
+        f"→ {'合格' if report['passed'] else '不合格'}",
+        file=err,
+    )
+    print(
+        f"段落級 recall@1（只當描述，不判合格）：{paragraph['found']}/{total} = "
+        f"{paragraph['recall_at_1']:.4f}（門檻 {args.threshold}）",
+        file=err,
+    )
+    for miss in own["misses"]:
+        where = f"  沒命中 {miss['question']}#{miss['passage']} {miss['doc']} {miss['start']}–{miss['end']}"
+        rank1 = miss["rank1"]
+        if miss["target"] is None:
+            print(f"{where}：沒有任何 chunk 和段落重疊", file=err)
+        elif rank1 is None:
+            print(f"{where}：檢索器沒有回傳結果", file=err)
+        else:
+            spans = "、".join(f"{a}–{b}" for a, b in rank1["spans"])
+            diff = miss["rank1_word_diff"]
+            words = (
+                "第 1 名不在 chunk provider 裡"
+                if diff is None
+                else f"字詞差異：目標 {diff['target_words']} 詞，只在目標 "
+                f"{diff['target_only']}、只在第 1 名 {diff['rank1_only']}"
+            )
+            print(
+                f"{where}：第 1 名 {rank1['doc']} {spans}，目標 chunk 名次 "
+                f"{miss['target_rank'] or '不在結果裡'}，{words}",
+                file=err,
+            )
 
 
 def _run_compare(args: argparse.Namespace) -> int:
@@ -899,15 +956,17 @@ def _read_report(path: Path) -> dict[str, Any]:
     return data
 
 
-def _parse_params(raw: str | None) -> dict[str, Any]:
+def _parse_params(
+    raw: str | None, option: str = "--retriever-params"
+) -> dict[str, Any]:
     if not raw:
         return {}
     try:
         params = json.loads(raw)
     except json.JSONDecodeError as error:
-        raise _UsageError(f"--retriever-params 不是合法的 JSON：{error}") from error
+        raise _UsageError(f"{option} 不是合法的 JSON：{error}") from error
     if not isinstance(params, dict):
-        raise _UsageError("--retriever-params 要是 JSON 物件")
+        raise _UsageError(f"{option} 要是 JSON 物件")
     return params
 
 

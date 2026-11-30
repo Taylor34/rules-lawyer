@@ -13,6 +13,7 @@ from eval.harness import load_dataset
 from eval.harness.cli import main
 from eval.harness.evaluate import (
     FORMAT,
+    SANITY_FORMAT,
     EvalConfig,
     SanityError,
     config_hash,
@@ -249,28 +250,222 @@ def test_bad_retriever_output_is_rejected(dataset) -> None:
 # 健全性檢查
 
 
-def test_sanity_check_passes_with_lexical(dataset) -> None:
-    result = sanity_check(dataset, retrievers.lexical, fakes.provider, _config())
+CHUNKS = "tests.eval_harness.retrievers:chunks"
+REVERSED = "tests.eval_harness.retrievers:reversed_lexical"
+OLD_SANITY_FORMAT = "rules-lawyer/retrieval-sanity@1"
+
+
+def _sanity(dataset, retrieve, chunks=retrievers.chunks, **kwargs):
+    return sanity_check(
+        dataset,
+        retrieve,
+        fakes.provider,
+        chunks,
+        _config(),
+        chunks_spec="fake:chunks",
+        **kwargs,
+    )
+
+
+def _by_id(result) -> dict[str, dict]:
+    return {f"{p['question']}#{p['passage']}": p for p in result["passages"]}
+
+
+def _chunk_texts() -> set[str]:
+    return {text for _, _, _, text in retrievers.CHUNKS}
+
+
+def _self_only(query: str, limit: int = 10) -> list[dict]:
+    """查詢剛好是某個 chunk 的文字時，那個 chunk 排第 1；其餘查詢（段落原文）排序倒過來。"""
+    if query in _chunk_texts():
+        return retrievers.lexical(query, limit)
+    return retrievers.reversed_lexical(query, limit)
+
+
+def _paragraph_only(query: str, limit: int = 10) -> list[dict]:
+    """段落原文照 lexical 排；查詢是 chunk 的文字時，那個 chunk 排到最後。"""
+    if query in _chunk_texts():
+        return retrievers.reversed_lexical(query, limit)
+    return retrievers.lexical(query, limit)
+
+
+def test_sanity_passes_when_every_target_chunk_ranks_first(dataset) -> None:
+    result = _sanity(dataset, retrievers.lexical)
     # dev 的 ready 題目：001、003（兩段）、004、006，共 5 段
     assert result["passages_total"] == 5
-    assert result["recall_at_1"] == 1.0
+    assert result["self_retrieval"]["hits"] == 5
+    assert result["self_retrieval"]["hit_rate"] == 1.0
+    assert result["self_retrieval"]["misses"] == []
     assert result["passed"] is True
+    for record in result["passages"]:
+        own = record["self_retrieval"]
+        assert own["hit"] is True
+        assert own["via"] == "target"
+        assert own["target_rank"] == 1
+        assert own["target"]["full"] is True
+
+
+def test_sanity_fails_when_rank1_is_not_the_target_chunk(dataset) -> None:
+    result = _sanity(dataset, retrievers.reversed_lexical)
+    assert result["self_retrieval"]["hits"] == 0
+    assert result["passed"] is False
+    # 沒命中的段落列出第 1 名的位置與目標 chunk 的名次，讓人判斷是不是重複的 chunk
+    misses = result["self_retrieval"]["misses"]
+    assert len(misses) == 5
+    first = misses[0]
+    assert (first["question"], first["passage"]) == ("example-001", 1)
+    assert first["rank1"]["doc"] == fakes.DOC_1ST
+    assert first["target_rank"] == 6
+    diff = first["rank1_word_diff"]
+    assert diff["target_only"] > 0 and diff["rank1_only"] > 0
+
+
+def test_sanity_passes_on_self_retrieval_even_if_paragraph_recall_is_low(
+    dataset,
+) -> None:
+    result = _sanity(dataset, _self_only)
+    assert result["paragraph"]["recall_at_1"] < 0.95
+    assert result["paragraph"]["found"] == 0
+    assert result["self_retrieval"]["hits"] == 5
+    assert result["passed"] is True
+
+
+def test_sanity_passed_ignores_paragraph_recall(dataset) -> None:
+    """段落級 recall@1 全對、自我檢索全錯：仍然不合格。"""
+    result = _sanity(dataset, _paragraph_only)
+    assert result["paragraph"]["recall_at_1"] == 1.0
+    assert result["self_retrieval"]["hits"] == 0
+    assert result["passed"] is False
+
+
+def test_sanity_target_is_the_chunk_covering_most_when_passage_is_cut(
+    dataset,
+) -> None:
+    # 把第 2 版第 2 頁切成兩塊，切點落在 example-003 第 1 段（273–315）裡面
+    cut = 280
+    split_chunks = []
+    for doc, start, end, text in retrievers.CHUNKS:
+        layer_text = fakes.LAYERS[doc].text
+        if doc == fakes.DOC_2ND and start < cut < end:
+            split_chunks.append((doc, start, cut, layer_text[start:cut]))
+            split_chunks.append((doc, cut, end, layer_text[cut:end]))
+        else:
+            split_chunks.append((doc, start, end, text))
+
+    def provider(doc_id: str):
+        return [
+            {"start": start, "end": end, "text": text}
+            for doc, start, end, text in split_chunks
+            if doc == doc_id
+        ]
+
+    result = _sanity(dataset, retrievers.lexical_over(split_chunks), chunks=provider)
+    record = _by_id(result)["example-003#1"]
+    target = record["self_retrieval"]["target"]
+    # 前一塊覆蓋 273–280（7 字元），後一塊覆蓋 280–315（35 字元）：取後一塊
+    assert (target["start"], target["full"]) == (cut, False)
+    assert target["passage_coverage"] == pytest.approx(35 / 42)
+    assert record["self_retrieval"]["hit"] is True
+    # 段落被切斷，段落級（門檻 1.0）一定找不到
+    assert record["paragraph"]["found"] is False
+    assert result["passed"] is True
+
+
+def test_sanity_counts_alt_location_at_rank1_as_hit(dataset) -> None:
+    # example-001 的必要段落在第 2 版第 1 頁，替代位置在第 3 頁（速查表）
+    page3 = next(
+        c for c in retrievers.CHUNKS if c[0] == fakes.DOC_2ND and "QUICK" in c[3]
+    )
+
+    def alt_first(query: str, limit: int = 10) -> list[dict]:
+        rest = [c for c in retrievers._ranked(query, limit) if c != page3]
+        return retrievers._as_results([page3, *rest][:limit])
+
+    result = _sanity(dataset, alt_first)
+    record = _by_id(result)["example-001#1"]
+    assert record["self_retrieval"]["hit"] is True
+    assert record["self_retrieval"]["via"] == "alt"
+    assert record["self_retrieval"]["target_rank"] == 2
+    assert result["self_retrieval"]["via_alt"] == 1
+    # 其餘段落沒有替代位置，第 1 名是第 3 頁就不算命中
+    assert result["self_retrieval"]["hits"] == 1
+
+
+def test_sanity_output_has_both_numbers_new_format_and_no_query_text(dataset) -> None:
+    result = _sanity(dataset, _self_only)
+    assert result["format"] == SANITY_FORMAT
+    assert result["format"] != OLD_SANITY_FORMAT
+    assert result["config"]["format"] == SANITY_FORMAT
+    # 自我檢索的命中數與段落級 recall@1 都在輸出裡
+    assert result["self_retrieval"]["hits"] == 5
+    assert result["paragraph"]["found"] == 0
+    assert result["paragraph"]["recall_at_1"] == 0.0
+    # chunk provider 的名稱與參數列入設定雜湊
+    assert result["config"]["chunks"] == "fake:chunks"
+    assert result["config"]["chunks_params"] == {}
+    assert result["config_hash"] == config_hash(result["config"])
+    # 輸出不含查詢文字：段落原文與 chunk 的文字都不在
     text = json.dumps(result, ensure_ascii=False)
     for snippet in FAKE_TEXT_SNIPPETS:
         assert snippet not in text
+    for chunk_text in _chunk_texts():
+        assert chunk_text not in text
 
 
-def test_sanity_check_fails_below_minimum(dataset) -> None:
-    result = sanity_check(
-        dataset, retrievers.reversed_lexical, fakes.provider, _config()
-    )
-    assert result["recall_at_1"] < 0.95
-    assert result["passed"] is False
+def test_sanity_reports_word_diff_of_near_duplicate_rank1(dataset) -> None:
+    """第 1 名的 chunk 和目標 chunk 近乎逐字（只差標點與一個單字元詞）：列出字詞差異，但不算命中。"""
+    copy_doc = "example:rulebook:copy@2026-01-01"
+    page1 = next(c for c in retrievers.CHUNKS if c[0] == fakes.DOC_2ND and c[1] == 0)
+    twin_text = page1[3].replace(".", "!") + " x"
+    twin = (copy_doc, 0, len(twin_text), twin_text)
+    chunk_list = [twin, *retrievers.CHUNKS]
+
+    def provider(doc_id: str):
+        found = [
+            {"start": s, "end": e, "text": t}
+            for d, s, e, t in chunk_list
+            if d == doc_id
+        ]
+        return found or None
+
+    def twin_first(query: str, limit: int = 10) -> list[dict]:
+        rest = [c for c in retrievers._ranked(query, limit) if c != twin]
+        return retrievers._as_results([twin, *rest][:limit])
+
+    result = _sanity(dataset, twin_first, chunks=provider)
+    own = _by_id(result)["example-001#1"]["self_retrieval"]
+    assert own["hit"] is False
+    assert own["rank1"]["doc"] == copy_doc
+    words = len(re.findall(r"\w+", page1[3]))
+    assert own["rank1_word_diff"] == {
+        "target_words": words,
+        "target_only": 0,
+        "rank1_only": 1,
+    }
+    assert own["target_rank"] == 2
 
 
 def test_sanity_check_needs_text_layers(dataset) -> None:
     with pytest.raises(SanityError, match="取不到文件"):
-        sanity_check(dataset, retrievers.lexical, lambda doc: None, _config())
+        sanity_check(
+            dataset,
+            retrievers.lexical,
+            lambda doc: None,
+            retrievers.chunks,
+            _config(),
+            chunks_spec="fake:chunks",
+        )
+
+
+def test_sanity_check_needs_chunks(dataset) -> None:
+    with pytest.raises(SanityError, match="chunk provider 取不到文件"):
+        _sanity(dataset, retrievers.lexical, chunks=lambda doc: None)
+    with pytest.raises(SanityError, match="缺少 text"):
+        _sanity(
+            dataset,
+            retrievers.lexical,
+            chunks=lambda doc: [{"start": 0, "end": 1}],
+        )
 
 
 def test_sanity_check_detects_wrong_text_layer(dataset) -> None:
@@ -279,7 +474,14 @@ def test_sanity_check_detects_wrong_text_layer(dataset) -> None:
         return type(layer)(doc=layer.doc, text="#" + layer.text, pages=None)
 
     with pytest.raises(SanityError, match="check 與文字層不符"):
-        sanity_check(dataset, retrievers.lexical, shifted, _config())
+        sanity_check(
+            dataset,
+            retrievers.lexical,
+            shifted,
+            retrievers.chunks,
+            _config(),
+            chunks_spec="fake:chunks",
+        )
 
 
 # ---------------------------------------------------------------------------
@@ -343,24 +545,69 @@ def test_cli_test_split_prints_reminder(capsys) -> None:
 
 
 def test_cli_sanity_exit_codes(capsys) -> None:
-    args = ["sanity", str(EXAMPLE), "--text-layers", PROVIDER, "--retriever"]
+    args = [
+        "sanity",
+        str(EXAMPLE),
+        "--text-layers",
+        PROVIDER,
+        "--chunks",
+        CHUNKS,
+        "--retriever",
+    ]
     assert main([*args, LEXICAL]) == 0
-    assert "合格" in capsys.readouterr().err
-    assert main([*args, "tests.eval_harness.retrievers:reversed_lexical"]) == 1
-    assert "不合格" in capsys.readouterr().err
-    assert (
+    err = capsys.readouterr().err
+    assert "合格" in err
+    assert "段落級 recall@1" in err
+    # 第 1 名不是目標 chunk：不合格，結束碼 1，並列出沒命中的段落
+    assert main([*args, REVERSED]) == 1
+    err = capsys.readouterr().err
+    assert "不合格" in err
+    assert "沒命中 example-001#1" in err
+    # 文字層的函式不對：無法檢查，結束碼 2
+    bad_layers = ["sanity", str(EXAMPLE), "--retriever", LEXICAL, "--chunks", CHUNKS]
+    assert main([*bad_layers, "--text-layers", "tests.eval_harness.fakes:LAYERS"]) == 2
+
+
+def test_cli_sanity_requires_chunks(capsys) -> None:
+    with pytest.raises(SystemExit) as raised:
         main(
-            [
-                "sanity",
-                str(EXAMPLE),
-                "--retriever",
-                LEXICAL,
-                "--text-layers",
-                "tests.eval_harness.fakes:LAYERS",
-            ]
+            ["sanity", str(EXAMPLE), "--retriever", LEXICAL, "--text-layers", PROVIDER]
         )
-        == 2
+    assert raised.value.code == 2
+    assert "--chunks" in capsys.readouterr().err
+
+
+def test_cli_sanity_chunks_params(tmp_path, capsys) -> None:
+    out = tmp_path / "sanity.json"
+    base = [
+        "sanity",
+        str(EXAMPLE),
+        "--retriever",
+        LEXICAL,
+        "--text-layers",
+        PROVIDER,
+        "--chunks",
+        "tests.eval_harness.test_evaluate:_chunks_with_params",
+        "--out",
+        str(out),
+    ]
+    assert main([*base, "--chunks-params", '{"shift": 0}']) == 0
+    data = json.loads(out.read_text(encoding="utf-8"))
+    assert (
+        data["config"]["chunks"]
+        == "tests.eval_harness.test_evaluate:_chunks_with_params"
     )
+    assert data["config"]["chunks_params"] == {"shift": 0}
+    assert main([*base, "--chunks-params", "[1]"]) == 2
+    assert "--chunks-params 要是 JSON 物件" in capsys.readouterr().err
+
+
+def _chunks_with_params(doc_id: str, *, shift: int):
+    """測試 --chunks-params 有傳進 chunk provider 用。"""
+    return [
+        {**c, "start": c["start"] + shift, "end": c["end"] + shift}
+        for c in retrievers.chunks(doc_id) or []
+    ]
 
 
 def test_cli_compare(tmp_path, capsys) -> None:

@@ -496,6 +496,27 @@ def test_bm25_with_cli_style_params(fake_env):
     )
 
 
+def test_chunks_provider_returns_the_indexed_chunks_of_one_doc(fake_env):
+    # harness 的 --chunks-params 以 functools.partial(provider, **params) 傳入
+    provider = functools.partial(
+        er.chunks, **json.loads('{"chunker": "f2", "limit": 6}')
+    )
+    got = provider(PDF_DOC)
+    expected = tuple(c for c in er.chunk_set("f2", 6).chunks if c.doc == PDF_DOC)
+    assert got == expected
+    assert got and all(c.text for c in got)
+    assert provider("fake:missing@2026-01-01") is None
+    with pytest.raises(ValueError):
+        er.chunks(PDF_DOC, chunker="nope")
+
+
+def test_chunks_provider_text_finds_itself_with_bm25(fake_env):
+    """自我檢索：以 chunk 放進索引的文字查 BM25，第 1 名是它自己。"""
+    for chunk in er.chunks(PDF_DOC, chunker="s1", limit=8):
+        top = er.bm25(chunk.text, chunker="s1", limit=8)[0]
+        assert (top["doc"], top["spans"]) == (PDF_DOC, [[chunk.start, chunk.end]])
+
+
 def test_bm25_is_deterministic(fake_env):
     first = er.bm25("unit holds tide", chunker="s1", limit=8)
     er.reset()
