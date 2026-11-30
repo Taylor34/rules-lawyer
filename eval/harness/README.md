@@ -1,8 +1,8 @@
 # eval/harness
 
-評測框架。內容有評測集的格式定義、loader 與 validator（T12），範圍覆蓋的檢索評分（T15），以及作答 runner（T18 的 v0 不檢索直接作答；T29 的檢索前 k 名與正確段落對照組）；格式與計分規則依 [ADR-0001](../../docs/adr/0001-eval-dataset-format.md)（schema 1）。
+評測框架。內容有評測集的格式定義、loader 與 validator（T12），範圍覆蓋的檢索評分（T15），以及作答 runner（T18 的 v0 不檢索直接作答；T29 的檢索前 k 名與正確段落對照組；T40 的 agent 自行檢索）；格式與計分規則依 [ADR-0001](../../docs/adr/0001-eval-dataset-format.md)（schema 1）。
 
-- 只用標準函式庫。作答 runner（`answer.py` 與 `cli.py` 的 `answer`）另外依賴 `rules_lawyer.generation` 的生成器介面；其餘模組不依賴 `rules_lawyer`。
+- 只用標準函式庫。作答 runner（`answer.py`、`agent_runs.py` 與 `cli.py` 的 `answer`、`agent`）另外依賴 `rules_lawyer.generation` 的生成器與 agent；其餘模組不依賴 `rules_lawyer`。
 - 不在 `src/` 的套件內，import 路徑是 `eval.harness`，要從 repo 根目錄執行。
 - 本目錄的程式只讀 `eval/dataset/`，不寫入。作答的輸出含模型的回答，寫到 `data/`（不進版控）。測試一律用 `tests/eval_harness/` 的假資料。
 
@@ -16,7 +16,9 @@
 | `stats.py` | 配對比較：勝／負／平與 exact McNemar |
 | `evaluate.py` | 跑評測（逐題結果與彙總）、設定雜湊、健全性檢查 |
 | `answer.py` | 作答 runner：逐題呼叫生成器（閉卷、檢索前 k 名、正確段落對照組），輸出回答、放進 prompt 的段落、model ID、參數、延遲與 token |
-| `cli.py` | 指令列工具：`validate`、`score`、`sanity`、`compare`、`answer` |
+| `agent_runs.py` | agent 組的作答 runner（T40）：把檢索器與文字層包成 agent 的檢索工具，逐題輸出回答、檢索軌跡、各回合的 token、模型延遲與檢索耗時 |
+| `summary.py` | 彙總 `answer` 與 `agent` 的輸出：token、延遲、檢索次數、成本，三組才能並排比較 |
+| `cli.py` | 指令列工具：`validate`、`score`、`sanity`、`compare`、`answer`、`agent`、`summarize` |
 
 ## 讀取評測集
 
@@ -235,6 +237,93 @@ report = run_answers(dataset, generator, top_k, retrieve=retrieve, text_layers=p
 oracle = AnswerConfig(contexts="oracle", text_layers="scripts.text_layers:provider")
 report = run_answers(dataset, generator, oracle, text_layers=provider)
 ```
+
+## agent 組：`agent`
+
+T40 的三組對照（不檢索／固定一次檢索／agent 自行檢索）裡的第三組：模型用 tool use 自行決定要不要檢索、檢索幾次。前兩組用 `answer`（閉卷；`--retriever … --top-k K`），三組共用同一個檢索器、參數、K 與文字層，輸出逐題的欄位相同，可以逐題比較。
+
+迴圈在 `src/rules_lawyer/generation/agent.py`（`AnthropicAgent`），由我們自己的程式執行，不用 SDK 的 beta tool runner：
+
+1. 送出題目與一個檢索工具 `search_rules`（參數只有 `query`，`strict: true`）。`tool_choice` 是 `auto`：Sonnet 5.5、Opus 5.5 不接受強制的 `any`／`tool`，要不要檢索由模型決定。
+2. 模型要求檢索時，用它給的查詢字串查 `--retriever`，取前 `--top-k` 名，原文由 `--text-layers` 取出。段落依第一次取得的順序編號 `[1]`、`[2]`…，同一段再被取得時沿用原編號；同一回合的多個呼叫，結果放在同一則訊息回傳。
+3. 模型不再要求工具時結束，最後一回合的文字就是回答，`[n]` 解析成引用。assistant 回合的內容（含 thinking 區塊）原封不動接回對話，thinking 的內容不存。
+
+每一回合的設定與 `answer --adapter anthropic` 相同：effort 明確送出（預設 `high`）、`thinking` 送 `{"type": "adaptive"}`、`max_tokens` 預設 16,000、不送取樣參數、不啟用 fallback、拒答記成回答（見上方「雲端 adapter」）。
+
+**工具呼叫上限**（`--max-tool-calls`，預設 5）：
+
+- 每個 `tool_use` 算一次呼叫，含參數不合法而沒有執行的。
+- 已達上限後再要求的呼叫不執行：回傳 `is_error` 的 `tool_result`，請模型用已有的段落作答；該題的 `tool_limit_reached` 記成 `true`，那次呼叫在 `retrieval_trace` 裡是 `executed: false`、`error: "limit"`。
+- 模型被告知之後仍要求工具時，該題結束，`finish_reason` 記成 `tool_limit`，回答是那一回合的文字（可能是空字串）。所以每題最多 `上限 + 2` 回合。
+- 剛好用完上限、沒有再要求的題目，`tool_limit_reached` 是 `false`。
+
+```sh
+# 實際執行（呼叫付費 API；需要 ANTHROPIC_API_KEY、GPU 與 pgvector，見下方）
+uv run --group model python -m eval.harness agent eval/dataset/w40k.toml \
+    --adapter anthropic --model claude-sonnet-5-5 --max-tool-calls 5 \
+    --retriever scripts.experiment_retrievers:rerank \
+    --retriever-params '{"chunker": "s1", "upstream": "hybrid", "lexical": "bm25", "rrf_k": 60, "depth": 100, "candidates": 100, "version_filter": true}' \
+    --top-k 5 --text-layers scripts.text_layers:provider
+
+# 用假 client 與假資料試跑（不連網路、不花錢、不需要 GPU）
+uv run python -m eval.harness agent tests/eval_harness/fixtures/example.toml \
+    --adapter fake --retriever tests.eval_harness.retrievers:lexical --top-k 3 \
+    --text-layers tests.eval_harness.fakes:provider --out data/answers/example-agent.json
+```
+
+**實際執行的前提**：
+
+- **ANTHROPIC_API_KEY**：`--adapter anthropic` 每一回合都呼叫付費的 Anthropic API，憑證由 SDK 從環境變數 `ANTHROPIC_API_KEY` 讀取（程式不讀也不記錄）。照 repo 根目錄 `CLAUDE.md`「雲端 API」的寫法，只在這一個指令前面帶 key，不要 export。沒有憑證時每題記成失敗，結束碼 `1`。
+- **GPU**：C8 的檢索器（`scripts.experiment_retrievers:rerank`）要算查詢的 embedding（bge-m3）與 rerank，需要 GPU 與 dependency group「model」（所以用 `uv run --group model`）。VRAM 約 2.2GB（bge-m3 與 reranker 各約 1.1GB，見 `scripts/README.md`）；生成在雲端，不佔本機 VRAM。
+- **pgvector**：dense 那一路查的是 pgvector 的向量索引（`docker compose up -d`），另外要有 `data/` 的文字層。
+- 缺 GPU、pgvector 或文字層時，第一次檢索就會丟錯，整次停下來（結束碼 `2`）。檢索發生在模型要求之後，所以停下來之前已經送出第一題的第一回合請求。檢索結果格式不對、取不到文字層同樣是設定問題，整次停下來；單題的 API 錯誤不中斷，該題記錯誤訊息，失敗前已完成的回合與檢索照樣記錄。
+
+| 參數 | 說明 |
+|---|---|
+| `path` | 評測集檔案（TOML） |
+| `--generator-config JSON檔` | agent 設定（JSON 物件，鍵同 `rules_lawyer.generation.create_agent`：`model`、`effort`、`max_tokens`、`max_tool_calls`、`timeout`、`max_retries`；fake 另有 `script`）。下面三個參數會覆蓋檔案裡的值。取樣參數（temperature 等）一律拒絕 |
+| `--adapter` | `anthropic`（預設）或 `fake`（`FakeMessagesClient`：搜尋一次題目、再回答 `Fake answer [1].`，不連網路） |
+| `--model` | 模型名稱；預設 `claude-sonnet-5-5` |
+| `--max-tool-calls N` | 每題最多幾次工具呼叫；預設 5。列入設定雜湊 |
+| `--split` | `dev`（預設）或 `test`。test 必須明確指定，並會提醒把這次執行記進實驗紀錄 |
+| `--variant`、`--status` | 同 `answer` |
+| `--retriever 模組:函式` | 檢索器（必填，介面同 `score`）；每次工具呼叫都查它 |
+| `--retriever-params JSON` | 傳給檢索器的關鍵字參數，列入設定雜湊 |
+| `--top-k K` | 每次工具呼叫回傳的段落數（必填） |
+| `--text-layers 模組:函式` | 文字層（必填）；真實語料用 `scripts.text_layers:provider` |
+| `--out` | 輸出檔案；沒給就寫到 `data/answers/agent_<評測集名稱>-<版本>_<split>_<設定雜湊前 12 碼>.json` |
+
+結束碼與 `answer` 相同：`0` 全部答完；`1` 有題目失敗；`2` 參數或設定錯誤。
+
+輸出（JSON，`format` 為 `rules-lawyer/agent-run@1`）的頂層欄位與 `answer` 相同（`system` 是 `agent`，`config.contexts.mode` 是 `agent`，`generator.params` 另有 `tool_choice`、`max_tool_calls`，`generator` 另有 `agent_prompt_version`、`tool`）。逐題（`results[]`）的欄位是 `answer` 的欄位再加上下表；同名欄位的意思有差異的也列在這裡：
+
+| 欄位 | 內容 |
+|---|---|
+| `prompt_tokens`、`completion_tokens` | **各回合加總**（每一回合都重送完整對話，計費也是逐回合計）。`usage_detail` 是各回合加總的細項（`input_tokens`、快取 token、`thinking_tokens`）加上 `turns`（回合數）與最後一回合的 `model`、`stop_reason` |
+| `latency_s` | **只含模型請求**（各回合加總），和 `answer` 的 `latency_s` 同義 |
+| `retrieval_latency_s` | 檢索耗時（各次呼叫加總），和模型延遲分開記 |
+| `retrieval_calls` | 實際執行的檢索次數；模型一次都沒呼叫工具時是 `0` |
+| `tool_calls` | 模型要求的工具呼叫數（含被上限擋下、參數不合法的） |
+| `tool_limit_reached` | 有沒有呼叫被上限擋下 |
+| `turns[]` | 每一回合：`turn`、`prompt_tokens`、`completion_tokens`、`latency_s`、`stop_reason`、`tool_calls`、`input_tokens`、`cache_creation_input_tokens`、`cache_read_input_tokens`、`thinking_tokens` |
+| `retrieval_trace[]` | 每次工具呼叫：`call`（第幾次）、`turn`、`query`（模型給的查詢字串）、`executed`、`error`（`limit`、`bad-input` 或 `null`）、`latency_s`、`results`（回傳的段落：`marker`、`doc`、`spans`、`rank`、`tokens`） |
+| `contexts[]` | 整題取得的全部段落（不重複），依 prompt 裡的編號：`marker`、`doc`、`spans`、`rank` 與 `tokens`（第一次取得時的排名與 token 數）、`call`（第一次在第幾次呼叫取得）、`evidence`（一律 `null`） |
+
+`summary` 另有 `retrieval_calls`（`total`、`mean`、`max`、`zero`：不檢索就作答的題數）、`tool_limit_reached`（題數）、`turns`（`mean`、`max`）、`retrieval_latency_s`（`total`、`mean`、`median`、`max`）。和 `answer` 一樣只算回答成功的題目。輸出不含段落原文與參考答案，只能放 `data/`。
+
+## 彙總：`summarize`
+
+讀 `answer` 或 `agent` 的輸出檔（不呼叫 API），每個檔案一筆彙總。JSON 寫到 stdout，實驗紀錄結果表的 Markdown 列印到 stderr。
+
+```sh
+uv run python -m eval.harness summarize data/answers/<不檢索>.json data/answers/<固定一次>.json data/answers/<agent>.json \
+    --input-price 2 --output-price 10
+```
+
+- 欄位：`system`、`model`、`effort`、`max_tool_calls`、評測集版本與 sha256、`config_hash`、題數、回答、失敗、拒答、到達生成上限、達到工具呼叫上限的題數（agent）、token（prompt、completion、thinking、快取）、模型延遲、檢索耗時（只有 agent 有）、平均檢索次數、成本。
+- 平均檢索次數：閉卷 `0`、固定一次檢索 `1`、agent 是逐題實際執行次數的平均；正確段落對照組不算檢索，記成 `null`。
+- `--input-price`、`--output-price`（美元／百萬 token）兩個都給才算成本：`prompt_tokens × input + completion_tokens × output`（thinking 已算在 completion 裡）。`cache_tokens` 不是 0 時要依快取單價另外核算。
+- 結束碼：`0` 成功；`2` 檔案不是 `answer` 或 `agent` 的輸出、不是合法的 JSON，或單價只給一個。
 
 ## 檢查評測集
 

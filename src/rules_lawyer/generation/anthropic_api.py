@@ -152,33 +152,13 @@ class AnthropicGenerator:
         ).strip()
 
         stop_reason = _get(response, "stop_reason")
-        usage = _get(response, "usage")
-        input_tokens = _int_or_none(_get(usage, "input_tokens"))
-        cache_creation = _int_or_none(_get(usage, "cache_creation_input_tokens")) or 0
-        cache_read = _int_or_none(_get(usage, "cache_read_input_tokens")) or 0
-        prompt_tokens = (
-            None if input_tokens is None else input_tokens + cache_creation + cache_read
-        )
-        details = _get(usage, "output_tokens_details")
-        detail: dict[str, Any] = {
-            "model": _get(response, "model"),
-            "stop_reason": stop_reason,
-            "input_tokens": input_tokens,
-            "cache_creation_input_tokens": cache_creation,
-            "cache_read_input_tokens": cache_read,
-            "thinking_tokens": _int_or_none(_get(details, "thinking_tokens")),
-        }
-        if stop_reason == "refusal":
-            stop_details = _get(response, "stop_details")
-            detail["refusal_category"] = _get(stop_details, "category")
-            detail["refusal_explanation"] = _get(stop_details, "explanation")
-
+        prompt_tokens, completion_tokens, detail = response_usage(response)
         return Answer(
             text=text,
             citations=parse_citations(text, contexts),
             usage=Usage(
                 prompt_tokens=prompt_tokens,
-                completion_tokens=_int_or_none(_get(usage, "output_tokens")),
+                completion_tokens=completion_tokens,
                 latency_s=latency,
                 detail=detail,
             ),
@@ -198,6 +178,36 @@ class AnthropicGenerator:
             },
             "prompt_version": PROMPT_VERSION,
         }
+
+
+def response_usage(response: Any) -> tuple[int | None, int | None, dict[str, Any]]:
+    """一次回應的 `(prompt_tokens, completion_tokens, detail)`。agent 迴圈（`agent.py`）共用。
+
+    `prompt_tokens` 是 `input_tokens` 加上快取寫入與讀取的 token；`completion_tokens` 是
+    `output_tokens`（含 thinking）。拒答時 `detail` 另有拒答的類別與說明。
+    """
+    stop_reason = _get(response, "stop_reason")
+    usage = _get(response, "usage")
+    input_tokens = _int_or_none(_get(usage, "input_tokens"))
+    cache_creation = _int_or_none(_get(usage, "cache_creation_input_tokens")) or 0
+    cache_read = _int_or_none(_get(usage, "cache_read_input_tokens")) or 0
+    prompt_tokens = (
+        None if input_tokens is None else input_tokens + cache_creation + cache_read
+    )
+    details = _get(usage, "output_tokens_details")
+    detail: dict[str, Any] = {
+        "model": _get(response, "model"),
+        "stop_reason": stop_reason,
+        "input_tokens": input_tokens,
+        "cache_creation_input_tokens": cache_creation,
+        "cache_read_input_tokens": cache_read,
+        "thinking_tokens": _int_or_none(_get(details, "thinking_tokens")),
+    }
+    if stop_reason == "refusal":
+        stop_details = _get(response, "stop_details")
+        detail["refusal_category"] = _get(stop_details, "category")
+        detail["refusal_explanation"] = _get(stop_details, "explanation")
+    return prompt_tokens, _int_or_none(_get(usage, "output_tokens")), detail
 
 
 def _describe_error(error: anthropic.AnthropicError) -> str:
