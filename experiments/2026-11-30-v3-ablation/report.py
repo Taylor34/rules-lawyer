@@ -508,9 +508,9 @@ def main() -> None:
         "預算 1024、門檻 1.0、清楚版。A 是有那個環節（或改動）的一方。第 1 到 6 組是 T32 5.5 的主要比較。\n"
     )
     w(
-        "| # | A 對 B | 量什麼 | 勝 | 負 | 平（都命中） | 平（都未命中） | exact McNemar p | 勝的題目 | 負的題目 | 都命中的題目 |"
+        "| # | A 對 B | 量什麼 | 勝 | 負 | 平（都命中） | 平（都未命中） | exact McNemar p | 勝的題目 | 負的題目 | 都命中的題目 | 都未命中的題目 |"
     )
-    w("|---|---|---|---|---|---|---|---|---|---|---|")
+    w("|---|---|---|---|---|---|---|---|---|---|---|---|")
     compares: dict[tuple[str, str], dict[str, Any]] = {}
     for i, (a, b, label) in enumerate(PAIRS, start=1):
         path = RUNS / "compare" / f"{SETTINGS[a][0]}_vs_{SETTINGS[b][0]}.json"
@@ -524,7 +524,7 @@ def main() -> None:
         w(
             f"| {i} | {a} 對 {b} | {label} | {cmp['wins']} | {cmp['losses']} | {len(ids['ties_both_hit'])} | "
             f"{len(ids['ties_both_miss'])} | {cmp['mcnemar_exact_p']:.4g} | {fmt_ids(ids['wins'])} | "
-            f"{fmt_ids(ids['losses'])} | {fmt_ids(ids['ties_both_hit'])} |"
+            f"{fmt_ids(ids['losses'])} | {fmt_ids(ids['ties_both_hit'])} | {fmt_ids(ids['ties_both_miss'])} |"
         )
     w("")
     w("比較檔在 `data/runs/v3/compare/<A 的檔名>_vs_<B 的檔名>.json`。\n")
