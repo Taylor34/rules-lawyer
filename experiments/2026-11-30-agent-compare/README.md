@@ -38,7 +38,9 @@
 前提：
 
 - `ANTHROPIC_API_KEY`：第 1～3 行會呼叫付費 API。照 repo 根目錄 `CLAUDE.md`「雲端 API」的寫法，只在每一行指令前面帶 key，不要 export。Console 已設支出上限。
-- GPU 與 pgvector：第 2、3 行的 C8 檢索器要 GPU（bge-m3 與 reranker，各約 1.1GB VRAM；生成在雲端，不佔本機 VRAM）、pgvector 服務在執行（`docker compose up -d`）、索引表 `rules_lawyer.chunks_s1_256` 已建好，以及 `data/` 的文字層（見 `scripts/README.md`）。缺任何一項時第一次檢索就會整次停下來（結束碼 `2`）：第 2 行在送出任何 API 請求之前停；第 3 行要等第一題的第一回合（模型要求檢索）之後才停，會花掉一次請求。
+- GPU 與 pgvector：第 2、3 行的 C8 檢索器要 GPU（bge-m3 與 reranker，各約 1.1GB VRAM；生成在雲端，不佔本機 VRAM）、pgvector 服務在執行（`docker compose up -d`）、索引表 `rules_lawyer.chunks_s1_256` 已建好，以及 `data/` 的文字層（見 `scripts/README.md`）。缺件時的行為（2026-11-30 用假 adapter 實跑確認）：
+  - pgvector 連不上或沒有 `data/` 的文字層：第一次檢索時丟出沒有攔截的例外（`psycopg.OperationalError`／`KeyError`），印出 traceback、結束碼 `1`、不寫輸出檔。第 2 行在送出任何 API 請求之前停；第 3 行要等第一題的第一回合（模型要求檢索）之後才停，會花掉一次請求。
+  - 沒有 GPU：不會停，檢索改在 CPU 上跑，結束碼照常，但每次檢索要幾十秒（示範評測集 4 題實測平均約 37 秒），agent 組的 `retrieval_latency_s` 也不能和 GPU 的數字比。開跑前先用 `nvidia-smi` 確認 GPU 看得到。
 - 在本任務的 branch（PR 合併後改在 develop）執行，`uv sync`；先記下評測集版本：`grep -m1 '^version' eval/dataset/w40k.toml`。
 
 三組各一行（不給 `--out`：檔名含設定雜湊，寫到 `data/answers/`）：
@@ -61,7 +63,7 @@ uv run python -m eval.harness summarize data/answers/v0-closed-book_w40k-0.3.0_d
 ```
 
 - 每個指令的 stderr 會印出寫入的路徑、設定雜湊與「題數：…，回答 …，失敗 …」；agent 另印檢索次數、工具呼叫達上限的題數、模型延遲與檢索耗時。有拒答時另印「拒答 N 題」。
-- 結束碼 `1` 代表有題目失敗（例如 API 錯誤），輸出照寫，`error` 欄位有訊息；失敗的題目要重跑整份，不要手動補。
+- 結束碼 `1` 而且有寫出輸出檔，代表有題目失敗（例如 API 錯誤），`error` 欄位有訊息；失敗的題目要重跑整份，不要手動補。結束碼 `1` 但沒有輸出檔、stderr 是 traceback，是檢索器的環境沒準備好（見上方前提）。
 - `summarize` 的 JSON 寫到 stdout，第 3 節結果表的 Markdown 列印到 stderr，可以直接貼進第 3 節。成本用 `prompt_tokens × 2 + completion_tokens × 10`（美元／百萬 token）計算；`cache_tokens` 不是 0 時要依快取單價另外核算（adapter 與 agent 都不設 `cache_control`，預期是 0）。
 - agent 組的檢索軌跡在輸出檔逐題的 `retrieval_trace`：每次呼叫的查詢字串（`query`）與回傳的段落（`results` 的 `doc`、`spans`）。欄位說明見 `eval/harness/README.md` 的「agent 組」。
 

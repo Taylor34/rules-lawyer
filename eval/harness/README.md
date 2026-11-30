@@ -311,7 +311,13 @@ uv run python -m eval.harness agent tests/eval_harness/fixtures/example.toml \
 - **ANTHROPIC_API_KEY**：`--adapter anthropic` 每一回合都呼叫付費的 Anthropic API，憑證由 SDK 從環境變數 `ANTHROPIC_API_KEY` 讀取（程式不讀也不記錄）。照 repo 根目錄 `CLAUDE.md`「雲端 API」的寫法，只在這一個指令前面帶 key，不要 export。沒有憑證時每題記成失敗，結束碼 `1`。
 - **GPU**：C8 的檢索器（`scripts.experiment_retrievers:rerank`）要算查詢的 embedding（bge-m3）與 rerank，需要 GPU 與 dependency group「model」（所以用 `uv run --group model`）。VRAM 約 2.2GB（bge-m3 與 reranker 各約 1.1GB，見 `scripts/README.md`）；生成在雲端，不佔本機 VRAM。
 - **pgvector**：dense 那一路查的是 pgvector 的向量索引（`docker compose up -d`），另外要有 `data/` 的文字層。
-- 缺 GPU、pgvector 或文字層時，第一次檢索就會丟錯，整次停下來（結束碼 `2`）。檢索發生在模型要求之後，所以停下來之前已經送出第一題的第一回合請求。檢索結果格式不對、取不到文字層同樣是設定問題，整次停下來；單題的 API 錯誤不中斷，該題記錯誤訊息，失敗前已完成的回合與檢索照樣記錄。
+- 缺件時的行為（2026-11-30 用假 client 與 C8 檢索器實跑確認，`answer` 的「固定一次檢索」相同）：
+  - **pgvector 連不上**：第一次檢索時丟出 `psycopg.OperationalError`。`agent` 與 `answer` 都沒有攔這個例外，印出 traceback、結束碼 `1`，**不寫輸出檔**。
+  - **沒有 `data/` 的文字層**：C8 檢索器自己要讀 chunk 的原文來 rerank，第一次檢索時丟出 `KeyError`（「找不到 chunk … 的文字」），同樣是 traceback、結束碼 `1`、不寫輸出檔。
+  - **沒有 GPU**：不會停。bge-m3 與 reranker 改在 CPU 上跑，結束碼照常，但每次檢索要幾十秒（示範評測集 4 題實測平均約 37 秒），dev 全部跑完會很久。開跑前先用 `nvidia-smi` 確認 GPU 看得到。
+  - agent 組的檢索發生在模型要求之後，所以上面兩種停下來的情況，停之前已經送出第一題的第一回合請求；`answer` 先檢索再生成，停下來時沒有送出請求。
+  - 所以結束碼 `1` 有兩種意思：有輸出檔時是有題目失敗；沒有輸出檔、stderr 是 traceback 時是檢索器的環境沒有準備好。
+- 結束碼 `2` 的設定問題：檢索結果格式不對，或 `--text-layers` 取不到檢索到的段落原文（檢索器本身跑得起來、但文字層和它對不上），整次停下來，不寫輸出檔。單題的 API 錯誤不中斷，該題記錯誤訊息，失敗前已完成的回合與檢索照樣記錄。
 
 | 參數 | 說明 |
 |---|---|
