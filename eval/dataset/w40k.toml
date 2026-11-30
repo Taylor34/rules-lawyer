@@ -1,9 +1,9 @@
 [dataset]
 name = "w40k"
-version = "0.2.0"
+version = "0.3.0"
 schema = 1
 current_edition = "11th"
-as_of = 2026-11-23
+as_of = 2026-11-30
 
 [[documents]]
 id = "gw:core-rules:11th@2026-06-01"
@@ -61,6 +61,55 @@ id = "wahapedia:11th:000003716@20261030T221916"
 text_sha256 = "34260c3d2011be49c035767e7e7a56614cc1dbb030a448ab7d37f1fb8df419c9"
 chars = 2379
 # Acolyte Hybrids With Hand Flamers
+
+# ===== T31（0.3.0）新增的文件 =====
+[[documents]]
+id = "wahapedia:11th:000000001@20261030T221916"
+text_sha256 = "b44798e83d88c7f0071d9c650571d5b10c6bf935eedbe756a6f8d641961cde7d"
+chars = 2233
+# Warboss
+
+[[documents]]
+id = "wahapedia:11th:000000087@20261030T221916"
+text_sha256 = "368e0747bf87499f4c3470fa50fcacbfe9ea6d3086817fc7d20c7ea928a4c528"
+chars = 1493
+# Drop Pod
+
+[[documents]]
+id = "wahapedia:11th:000000138@20261030T221916"
+text_sha256 = "edd61a31354f157ab0dbe20e12adc2e272335664f9ef6c7b7f4483d1ea121791"
+chars = 1895
+# Roboute Guilliman
+
+[[documents]]
+id = "wahapedia:11th:000001183@20261030T221916"
+text_sha256 = "e550933cd25266662fd6ec0c2e9263d99265d64c7fdd5f3548b0a3bb0b20af7a"
+chars = 3378
+# Terminator Squad
+
+[[documents]]
+id = "wahapedia:10th:000000008@20260613T120241"
+text_sha256 = "5a82879976f15d0d56d2e1d895ae5d519071697ff53f49bbb6daade896f19b3c"
+chars = 2073
+# Ghazghkull Thraka（10 版）
+
+[[documents]]
+id = "wahapedia:10th:000000138@20260613T120241"
+text_sha256 = "e85ab2eb592e57defcc45dad042b5c597d8c5e1018ec01e9fd11bdfcca20f6c9"
+chars = 2501
+# Roboute Guilliman（10 版）
+
+[[documents]]
+id = "wahapedia:10th:000001183@20260613T120241"
+text_sha256 = "ccc792f068665d199cc6e474eb47e501cf51ffbedd3964d96acd8b6030c86c62"
+chars = 2650
+# Terminator Squad（10 版）
+
+[[documents]]
+id = "wahapedia:10th:000004138@20260613T120241"
+text_sha256 = "5f7359b71c6af89f45314cdac3534a3af2560a058457a55397a658c2e8e403f0"
+chars = 2885
+# Terminator Squad（10 版，Black Templars）
 
 # ===== C01（version）衝鋒目標何時選 =====
 [[questions]]
@@ -1415,3 +1464,692 @@ end = 136364
 page = 88
 check = "6a681a4257c5"
 label = "Rules Appendix：OBJECTIVES NOT WITHIN A TERRAIN AREA"
+
+# ===== T31（version 第 3 題，test）：battle-shocked 怎麼解除 =====
+[[questions]]
+id = "w40k-025"
+created = 2026-11-30
+status = "ready"
+type = "version"
+split = "test"
+lang = "zh-TW"
+question_clear = "11 版中，我方一個單位在上一個我方回合變成 battle-shocked。到了我方下一個 Command phase，它會自動解除 battle-shocked 嗎？如果不會，要怎樣才能解除？"
+question_vague = "我的單位士氣崩潰了，下回合開始會自動恢復嗎?"
+answer = "不會自動解除。11 版在我方 Command phase 的 battle-shock 步驟，我方要替每個目前 battle-shocked 的單位擲一次 battle-shock roll；擲成功，這個單位才不再 battle-shocked，沒成功就繼續 battle-shocked。"
+key_points = [
+  "結論是不會自動解除。",
+  "在自己的 Command phase 的 battle-shock 步驟，要替目前 battle-shocked 的單位擲 battle-shock roll。",
+  "battle-shock roll 成功才解除，失敗就繼續 battle-shocked。",
+]
+must_not = [
+  "到我方下一個 Command phase 開始時自動解除",
+  "battle-shocked 只持續一個回合",
+  "只有低於半數的單位才需要擲 battle-shock roll",
+]
+notes = "方向由 Taylor 提供（2026-11-30）：問 battle-shock 從 10 版到 11 版的改動。改成只問 11 版的規定，10 版放在 old。10 版的寫法是「持續到你下一個 Command phase 開始」。08.03 同時是 w40k-010（interaction，test）的必要段落，所以這題排在 version 第 3 題，讓兩題都在 test。01.07 只定義 battle-shock roll 與 battle-shocked 的效果，沒有寫何時解除，列為誤導段落。模糊版由 Taylor 提供（2026-11-30）。origin 由 Claude 填寫。Taylor 於 2026-11-30 核對確認整題。"
+
+[questions.source]
+origin = "rules-diff"
+drafted_by = "llm"
+model = "claude-fable-5-2"
+reviewed = true
+
+[[questions.evidence]]
+doc = "gw:core-rules:11th@2026-06-01"
+start = 41695
+end = 41949
+page = 30
+check = "a913a1ffe130"
+label = "08.03 BATTLE-SHOCK"
+
+[[questions.near_miss]]
+doc = "gw:core-rules:11th@2026-06-01"
+start = 9711
+end = 9990
+page = 9
+check = "00f91c7eaa11"
+label = "01.07 BATTLE-SHOCK ROLLS"
+
+[questions.old]
+answer = "會自動解除。10 版的 battle-shock test 失敗後，單位 battle-shocked 到你下一個 Command phase 開始為止，不需要再通過測試。"
+
+[[questions.old.evidence]]
+doc = "gw:core-rules:10th@2023-05-31"
+start = 19099
+end = 19485
+page = 11
+check = "582cdba3dee0"
+label = "COMMAND PHASE：2. BATTLE-SHOCK"
+
+[[questions.old.evidence.alt]]
+doc = "gw:core-rules:10th@2023-05-31"
+start = 20009
+end = 20189
+page = 11
+check = "5db24bae113a"
+label = "條列摘要"
+
+# ===== T31（version 第 4 題，dev）：T09 候選 C03，Fire Overwatch 時機 =====
+[[questions]]
+id = "w40k-026"
+created = 2026-11-30
+status = "ready"
+type = "version"
+split = "dev"
+lang = "zh-TW"
+question_clear = "11 版可以在對手的 Charge phase 使用 Fire Overwatch 嗎？"
+question_vague = "對手開始衝鋒我的單位時，我可以用開火射擊策略反擊嗎?"
+answer = "不行。11 版的 Fire Overwatch 只能在對手的 Movement phase 結束時使用，對手衝鋒時不能用。"
+key_points = [
+  "結論是不行。",
+  "使用時機是對手的 Movement phase 結束時。",
+]
+must_not = [
+  "可以在對手的 Charge phase 使用",
+  "敵方單位開始或結束移動時就能使用",
+]
+notes = "T09 的候選題 C03（2026-11-12 由 Claude Fable 5.2 起草），題目、答案與判定要點沿用，2026-11-30 重抓位置並對照兩版條文確認。位置比候選稿多含標題那一行，讓範圍看得出是哪一個 stratagem。是非題，新舊版答案相反。Universal Rules Updates v1.1 沒有提到 Fire Overwatch。15.09 SNAP SHOOTING 只講這次射擊怎麼打，沒有講時機，列為誤導段落。模糊版由 Taylor 提供（2026-11-30），取代候選稿的模糊版；原句是「對手開始沖鋒我的立時」，Claude 判讀為「衝鋒我的單位時」並改字。origin 沿用候選稿。Taylor 於 2026-11-30 核對確認整題。"
+
+[questions.source]
+origin = "rules-diff"
+drafted_by = "llm"
+model = "claude-fable-5-2"
+reviewed = true
+
+[[questions.evidence]]
+doc = "gw:core-rules:11th@2026-06-01"
+start = 84647
+end = 84903
+page = 57
+check = "c73def36386f"
+label = "15.08 FIRE OVERWATCH"
+
+[[questions.near_miss]]
+doc = "gw:core-rules:11th@2026-06-01"
+start = 84904
+end = 85349
+page = 57
+check = "079efb4d3fa3"
+label = "15.09 SNAP SHOOTING"
+
+[questions.old]
+answer = "可以。10 版的使用時機是對手的 Movement 或 Charge phase：敵方單位被設置時，或敵方單位開始、結束 Normal、Advance、Fall Back、Charge move 時。"
+
+[[questions.old.evidence]]
+doc = "gw:core-rules:10th@2023-05-31"
+start = 105923
+end = 106328
+page = 42
+check = "fbbe3d6e58d4"
+label = "FIRE OVERWATCH"
+
+# ===== T31（version 第 5 題，dev）：一次擲多顆 save roll 的結算 =====
+# Taylor 於 2026-11-30 核對確認。題號依 12 題的寫入順序排定。
+[[questions]]
+id = "w40k-027"
+created = 2026-11-30
+status = "ready"
+type = "version"
+split = "dev"
+lang = "zh-TW"
+question_clear = "11 版中，一個單位由 1 個 CHARACTER 模型（W4、Sv 2+，沒有 InSv）與 2 個非 CHARACTER 模型（各 W1、Sv 5+，沒有 InSv）組成，所有模型都沒有損失過 wound。對方對這個單位的 5 次攻擊（AP 0、D 1）全部造傷，防守方擲出的 5 顆 save roll 是 4、4、1、1、6。結算後哪些模型被消滅？CHARACTER 模型剩幾 W？"
+question_vague = "快速擲骰的時候，隊伍裡有兩個 5+ 的一血小兵和一個 2+ 的四血角色，對面 5 發一傷、沒有穿甲的攻擊都造傷，我一次擲出 4、4、1、1、6，傷害要怎麼分？"
+answer = "2 個非 CHARACTER 模型被消滅，CHARACTER 模型沒有受傷，仍是 4W。11 版先把目標單位分組：每個 CHARACTER 模型各一組，其餘 W、Sv、InSv 相同的模型一組；CHARACTER 組不能排在非 CHARACTER 組前面。save roll 一次擲完，從最小的結果開始結算。兩個 1 對 Sv 5+ 都失敗，兩個非 CHARACTER 模型被消滅；這一組全滅後輪到 CHARACTER 組，4、4、6 對 Sv 2+ 都成功。"
+key_points = [
+  "2 個非 CHARACTER 模型被消滅，CHARACTER 模型沒有損失 wound。",
+  "save roll 從最小的結果開始結算，不是照擲出的順序。",
+  "非 CHARACTER 組先承受攻擊，全滅後才輪到 CHARACTER。",
+  "4、4、6 是對 CHARACTER 的 Sv 2+ 判定，所以都成功。",
+]
+must_not = [
+  "CHARACTER 失去 2W",
+  "依擲出的順序逐顆分配",
+  "先把攻擊分配給模型，再替那個模型擲 save",
+  "防守方可以自由決定哪顆骰給哪個模型",
+  "模型的 Sv 不同就不能一起擲",
+]
+notes = "方向與例子由 Taylor 提供（2026-11-30），原本問兩版怎麼運作，改成只問 11 版的結果，10 版放在 old。「Fast Dice Rolling」這個詞只出現在 10 版規則書（5 次），11 版沒有。10 版的例子不適用 Fast Dice Rolling：10 版第 24 頁要求目標單位所有模型的存活骰相同才能一起擲，本題是 Sv 5+ 與 Sv 2+ 混編，只能逐顆分配、逐顆擲，所以舊版答案寫成「若逐顆擲出的順序是 4、4、1、1、6」。11 版 05.04 判定方式第一列的骰面數字是圖形，文字層抽不到；本題的兩個 1 對 Sv 5+ 本來就失敗，答案不受影響，沒有標 text_gap。模糊版由 Claude 依 Taylor 指定的「快速擲骰」用語撰寫。"
+
+[questions.source]
+origin = "community"
+drafted_by = "llm"
+model = "claude-fable-5-2"
+reviewed = true
+ref = "YouTube（規則影片）"
+
+[[questions.evidence]]
+doc = "gw:core-rules:11th@2026-06-01"
+start = 28868
+end = 29622
+page = 19
+check = "e418f8c691ca"
+label = "05.03 SAVE ROLLS，分組與分配順序"
+
+[[questions.evidence]]
+doc = "gw:core-rules:11th@2026-06-01"
+start = 29623
+end = 30173
+page = 19
+check = "f7b914fe52f2"
+label = "05.03 擲 save roll 到 05.04 由小到大結算、選模型"
+
+[[questions.evidence]]
+doc = "gw:core-rules:11th@2026-06-01"
+start = 30510
+end = 31106
+page = 19
+check = "481319a44224"
+label = "05.04 INFLICT DAMAGE，Sv 判定與扣 wound"
+
+[[questions.evidence]]
+doc = "gw:core-rules:11th@2026-06-01"
+start = 28454
+end = 28674
+page = 19
+check = "9f6eb58c71ee"
+label = "05 側欄：CURRENT ALLOCATION GROUP"
+
+[questions.old]
+answer = "10 版沒有這種排序：攻擊先分配給模型，再替該模型擲 saving throw；模型的存活骰要求不同時不能用 Fast Dice Rolling 一起擲；Attached unit 裡的 CHARACTER 要等 Bodyguard 全滅才能被分配。若逐顆擲出的順序是 4、4、1、1、6，兩個 Bodyguard 陣亡，CHARACTER 失去 2W。"
+
+[[questions.old.evidence]]
+doc = "gw:core-rules:10th@2023-05-31"
+start = 49123
+end = 49658
+page = 22
+check = "af1929d30fd0"
+label = "ALLOCATE ATTACK"
+
+[[questions.old.evidence]]
+doc = "gw:core-rules:10th@2023-05-31"
+start = 49816
+end = 50295
+page = 22
+check = "40e9638ae699"
+label = "SAVING THROW，第一段"
+
+[[questions.old.evidence]]
+doc = "gw:core-rules:10th@2023-05-31"
+start = 58319
+end = 58865
+page = 24
+check = "4186fad9c70c"
+label = "FAST DICE ROLLING，存活骰一起擲的條件"
+
+[[questions.old.evidence]]
+doc = "gw:core-rules:10th@2023-05-31"
+start = 99848
+end = 100288
+page = 39
+check = "1c8f211d7e74"
+label = "LEADER：Attached unit 的攻擊分配"
+
+# ===== T31（version 第 6 題，test）：同一個單位在同一個 phase 被兩個 stratagem 指定 =====
+[[questions]]
+id = "w40k-028"
+created = 2026-11-30
+status = "ready"
+type = "version"
+split = "test"
+lang = "zh-TW"
+question_clear = "11 版中，我方在某個 phase 已經對單位 A 使用過一個 stratagem。在同一個 phase 內，我能不能再對單位 A 使用另一個不同的 stratagem？假設這兩個 stratagem 與其他規則都沒有另外說明可以例外。"
+question_vague = "同一個階段可以對同一隊連開兩張不同的計謀嗎？"
+answer = "不能。11 版規定，除非另有說明，每位玩家在同一個 phase 內不能用超過一個 stratagem 指定同一個單位。限制是以 phase 計算，到了別的 phase 可以再對單位 A 使用 stratagem。"
+key_points = [
+  "結論是不能。",
+  "依據是：除非另有說明，同一個 phase 內不能用超過一個 stratagem 指定同一個單位。",
+  "限制以 phase 計算，換了 phase 可以再指定。",
+]
+must_not = [
+  "可以，只要是不同的 stratagem",
+  "同一個單位整場只能被一個 stratagem 指定",
+  "同一個 phase 只能使用一個 stratagem",
+]
+notes = "方向由 Taylor 提供（2026-11-30）：原本問同一個 stratagem 在同一個 phase 能不能重複使用，但這一點 10 版與 11 版規定相同，而且 w40k-015 已經問過。Taylor 同意改問 11 版新增的限制（同一單位不能被超過一個 stratagem 指定）。10 版的「可以」來自沒有這條限制，不是有條文明寫可以：10 版第 41 頁的總則只限制同一個 Stratagem 同一 phase 不能用超過一次；以關鍵字搜尋 10 版規則書（more than one stratagem、already been targeted、target of a stratagem、targeted with a stratagem）都沒有結果。必要段落和 w40k-015（terminology，test）的 15.01 重疊，所以這題排在 version 第 6 題，讓兩題都在 test。模糊版由 Claude 撰寫，Taylor 於 2026-11-30 決定沿用。origin 由 Claude 填寫。Taylor 於 2026-11-30 核對確認整題。"
+
+[questions.source]
+origin = "rules-diff"
+drafted_by = "llm"
+model = "claude-fable-5-2"
+reviewed = true
+
+[[questions.evidence]]
+doc = "gw:core-rules:11th@2026-06-01"
+start = 78844
+end = 79154
+page = 54
+check = "ae668ead6cb5"
+label = "15.01 USING STRATAGEMS，兩項使用限制"
+
+[[questions.near_miss]]
+doc = "gw:rules-updates:11th@1.1"
+start = 554
+end = 769
+page = 1
+check = "43ecaa746e53"
+label = "STRATAGEMS THAT CAN BE USED MORE THAN ONCE PER PHASE/TURN"
+
+[[questions.near_miss]]
+doc = "gw:core-rules:11th@2026-06-01"
+start = 10121
+end = 10192
+page = 9
+check = "8245c3a8537f"
+label = "01.07：battle-shocked 的單位不能被 stratagem 指定"
+
+[questions.old]
+answer = "可以。10 版只規定同一個 Stratagem 在同一個 phase 不能使用超過一次，沒有限制同一個單位被不同的 Stratagem 指定。"
+
+[[questions.old.evidence]]
+doc = "gw:core-rules:10th@2023-05-31"
+start = 101027
+end = 101329
+page = 41
+check = "0068239b599e"
+label = "STRATAGEMS：使用限制"
+
+[[questions.old.evidence.alt]]
+doc = "gw:core-rules:10th@2023-05-31"
+start = 101386
+end = 101457
+page = 41
+check = "502a52105f8f"
+label = "條列摘要"
+
+# ===== T31（table 第 3 題，test）：Roboute Guilliman 的數值 =====
+[[questions]]
+id = "w40k-029"
+created = 2026-11-30
+status = "ready"
+type = "table"
+split = "test"
+lang = "zh-TW"
+question_clear = "11 版 Roboute Guilliman（Space Marines）的 T 與 W 特性值各是多少？他有沒有 Feel No Pain？"
+question_vague = "基里曼現在幾 T 幾血？有沒有不痛？"
+answer = "T 10、W 16，並且有 Feel No Pain 5+。"
+key_points = [
+  "T 是 10。",
+  "W 是 16。",
+  "有 Feel No Pain 5+。",
+]
+must_not = [
+  "T 9",
+  "W 10",
+  "沒有 Feel No Pain",
+]
+notes = "方向與簡答由 Taylor 提供（2026-11-30），對照兩版數據卡相符。10 版數據卡整張搜不到 Feel No Pain（關鍵字 0 次），「沒有」來自這個結果，舊版出處只列數值那一行。Taylor 註記這題也適合當 version；類型維持 table，另填 old。模糊版與 origin 由 Claude 撰寫。Taylor 於 2026-11-30 核對確認整題。"
+
+[questions.source]
+origin = "datasheet"
+drafted_by = "llm"
+model = "claude-fable-5-2"
+reviewed = true
+
+[[questions.evidence]]
+doc = "wahapedia:11th:000000138@20261030T221916"
+start = 75
+end = 158
+check = "d68e3651040e"
+label = "Roboute Guilliman：數值列"
+
+[[questions.evidence]]
+doc = "wahapedia:11th:000000138@20261030T221916"
+start = 445
+end = 466
+check = "95a4b9bfaaa5"
+label = "Roboute Guilliman：Core 能力（Feel No Pain）"
+
+[questions.old]
+answer = "T 9、W 10，數據卡上沒有 Feel No Pain。"
+
+[[questions.old.evidence]]
+doc = "wahapedia:10th:000000138@20260613T120241"
+start = 68
+end = 150
+check = "271452a86869"
+label = "Roboute Guilliman（10 版）：數值列"
+
+# ===== T31（table 第 4 題，dev）：Ghazghkull Thraka 能不能當 Leader =====
+[[questions]]
+id = "w40k-030"
+created = 2026-11-30
+status = "ready"
+type = "table"
+split = "dev"
+lang = "zh-TW"
+question_clear = "11 版的 Ghazghkull Thraka 能不能以 Leader 的身分 attach 到其他單位？可以的話是哪些單位？"
+question_vague = "碎骨者現在還能跟哪些隊伍合隊？"
+answer = "不能。11 版要有數據卡上的 Leader 或 Support 能力，才能帶領 bodyguard 單位組成 attached unit；11 版 Ghazghkull Thraka 的數據卡沒有這兩個能力，也沒有可以 attach 的單位清單。"
+key_points = [
+  "結論是不能 attach 到任何單位。",
+  "依據是他的 11 版數據卡沒有 Leader（或 Support）能力。",
+]
+must_not = [
+  "可以 attach 到 Nobz、Meganobz、Boyz 或 Breaka Boyz",
+  "他有 WARBOSS keyword，所以可以比照 Warboss attach",
+]
+notes = "方向與簡答由 Taylor 提供（2026-11-30），對照兩版數據卡相符。這題的答案是「沒有」：必要段落列 19.01（有 Leader 或 Support 能力才是 leader／support 單位）與 Ghazghkull Thraka 的能力段落（Leader 能力會列在這裡，而這裡沒有）。另外查過 11 版 282 張列有可加入單位的數據卡，沒有一張列他（關鍵字計數，2026-11-30）。和 w40k-019（table，dev）用同一張數據卡的不同段落，所以排在 dev。11 版 Warboss 的 Leader 段落列為誤導段落：Ghazghkull 有 Warboss keyword，容易被拿來比照。Taylor 註記這題也適合當 version；類型維持 table，另填 old。模糊版與 origin 由 Claude 撰寫。Taylor 於 2026-11-30 核對確認整題。"
+
+[questions.source]
+origin = "datasheet"
+drafted_by = "llm"
+model = "claude-fable-5-2"
+reviewed = true
+
+[[questions.evidence]]
+doc = "gw:core-rules:11th@2026-06-01"
+start = 96550
+end = 97021
+page = 66
+check = "b9282c222d30"
+label = "19.01 FORMING ATTACHED UNITS，第一段"
+
+[[questions.evidence]]
+doc = "wahapedia:11th:000000008@20261030T221916"
+start = 579
+end = 1297
+check = "1233e17c2975"
+label = "Ghazghkull Thraka：能力段落（沒有 Leader）"
+
+[[questions.near_miss]]
+doc = "wahapedia:11th:000000001@20261030T221916"
+start = 1794
+end = 1844
+check = "b8ccc7e613d5"
+label = "Warboss：Leader 段落"
+
+[questions.old]
+answer = "可以。10 版的 Ghazghkull Thraka 有 Leader，可以 attach 到 Nobz、Meganobz、Boyz、Breaka Boyz。"
+
+[[questions.old.evidence]]
+doc = "wahapedia:10th:000000008@20260613T120241"
+start = 1389
+end = 1582
+check = "1f3a216b0c70"
+label = "Ghazghkull Thraka（10 版）：Leader 段落"
+
+# ===== T31（table 第 5 題，dev）：T09 候選 C10，致傷判定對照表（文字層缺口）=====
+[[questions]]
+id = "w40k-031"
+created = 2026-11-30
+status = "ready"
+type = "table"
+split = "dev"
+lang = "zh-TW"
+question_clear = "攻擊的 Strength 是目標 Toughness 的兩倍以上時，wound roll 需要擲出多少？"
+question_vague = "力量是對面堅韌的兩倍，幾加傷？"
+answer = "2+。"
+key_points = [
+  "2+。",
+]
+text_gap = true
+notes = "T09 的候選題 C10（2026-11-12 由 Claude Fable 5.2 起草），題目與答案沿用，2026-11-30 重抓位置。文字層在這一列只有條件與一個「+」，數字是向量繪製的骰面，抽不到（2026-11-30 重新確認）。這題用來量文字層缺口的影響；10 版的對照表有同樣的缺口，所以不是版本題。ADR-0001 規定 text_gap 的題目全評測集不超過 2 題，這是第 1 題。Taylor 於 2026-11-30 核對確認整題。"
+
+[questions.source]
+origin = "rules-diff"
+drafted_by = "llm"
+model = "claude-fable-5-2"
+reviewed = true
+
+[[questions.evidence]]
+doc = "gw:core-rules:11th@2026-06-01"
+start = 27287
+end = 27342
+page = 18
+check = "01c2a47ed758"
+label = "05.02 WOUND ROLLS，對照表第一列"
+
+# ===== T31（table 第 6 題，test）：Terminator Squad 的分數 =====
+[[questions]]
+id = "w40k-032"
+created = 2026-11-30
+status = "ready"
+type = "table"
+split = "test"
+lang = "zh-TW"
+question_clear = "11 版 Space Marines 的 Terminator Squad，5 個模型的單位要多少分？"
+question_vague = "終結者五人一隊現在多少分？"
+answer = "軍隊裡第 1、第 2 個 Terminator Squad 各 190 分；第 3 個起每個 230 分。"
+key_points = [
+  "第 1 到第 2 個單位，5 個模型是 190 分。",
+  "第 3 個單位起，5 個模型是 230 分。",
+]
+must_not = [
+  "170 分",
+  "175 分",
+]
+notes = "方向與簡答由 Taylor 提供（2026-11-30），對照兩版數據卡相符。11 版這張數據卡的分數段落，文字層裡每一行重複出現（前半段每行連續兩次，後半段是不重複的一份）；必要段落取不重複的那一份，重複的那一份列為替代位置。10 版有兩張同名的 Terminator Squad：一般版 5 個模型 170 分（舊版出處），Black Templars 版 175 分（誤導段落）。模糊版與 origin 由 Claude 撰寫。Taylor 於 2026-11-30 核對確認整題。"
+
+[questions.source]
+origin = "datasheet"
+drafted_by = "llm"
+model = "claude-fable-5-2"
+reviewed = true
+
+[[questions.evidence]]
+doc = "wahapedia:11th:000001183@20261030T221916"
+start = 2558
+end = 2663
+check = "c3bcfa4f01ca"
+label = "Terminator Squad：分數（不重複的一份）"
+
+[[questions.evidence.alt]]
+doc = "wahapedia:11th:000001183@20261030T221916"
+start = 2248
+end = 2459
+check = "23a938ff95b3"
+label = "Terminator Squad：分數（每行重複的一份）"
+
+[[questions.near_miss]]
+doc = "wahapedia:10th:000004138@20260613T120241"
+start = 2035
+end = 2063
+check = "d0f882945ecc"
+label = "Terminator Squad（10 版，Black Templars）：分數"
+
+[questions.old]
+answer = "10 版 5 個模型 170 分，沒有依第幾個單位區分。"
+
+[[questions.old.evidence]]
+doc = "wahapedia:10th:000001183@20260613T120241"
+start = 1874
+end = 1902
+check = "6e993972dc36"
+label = "Terminator Squad（10 版）：分數"
+
+# ===== T31 試跑題（terminology 第 5 題，dev）：Hidden 與 detection range =====
+# Taylor 於 2026-11-30 核對確認。題號依 12 題的寫入順序排定（terminology 排在 version、table 之後）。
+[[questions]]
+id = "w40k-033"
+created = 2026-11-30
+status = "ready"
+type = "terminology"
+split = "dev"
+lang = "zh-TW"
+question_clear = "我方一個 INFANTRY 單位的所有模型都在同一個 terrain area 內，這個 terrain area 含有至少一個 dense terrain feature。這個單位在本回合與上一個回合都沒有做過 ranged attack。敵方一個單位距離它 20\"，中間沒有東西遮擋 line of sight，也沒有規則改變 detection range。敵方能不能選這個單位當射擊目標？"
+question_vague = "步兵躲在地形板內，上回合沒開槍，對手單位和他距離約20\"，中間沒有遮蔽，對手單位可以射擊我的步兵嗎?"
+answer = "不能。這些模型符合 hidden 的兩個條件：有 INFANTRY keyword 且在含有 dense terrain feature 的 terrain area 內，而且所屬單位在本回合與上一個回合都沒有做過 ranged attack。hidden 的模型只對 detection range 內的敵方模型可見，detection range 預設是 15\"；敵方在 20\"，看不到它。射擊目標必須對持有該武器的模型可見，所以不能選它當目標。"
+key_points = [
+  "結論是不能選這個單位當射擊目標。",
+  "依據是 hidden：hidden 的模型只對 detection range 內的敵方模型可見。",
+  "detection range 預設是 15\"，20\" 在範圍外。",
+  "指出 hidden 的成立條件：INFANTRY 在含有 dense terrain feature 的 terrain area 內，且單位本回合與上一個回合都沒有做過 ranged attack。",
+]
+must_not = [
+  "可以，只要有 line of sight 而且在射程內",
+  "可以射，只是目標有 benefit of cover",
+  "INFANTRY 只要在任何 terrain area 內就是 hidden",
+  "hidden 的單位不論距離都不能被選為目標",
+]
+notes = "清楚版補上「terrain area 含有 dense terrain feature」，這是 13.09 的成立條件，原方向沒有寫。04.02 的「目標必須可見」是從 hidden 接到「不能選為目標」的那一步，列為必要段落（Taylor 於 2026-11-30 決定）。判定要點第 4 點（指出成立條件）保留（Taylor 於 2026-11-30 決定）。第 51 頁有 hidden 與 detection range 的圖例說明，沒有列入位置。10 版規則書搜不到 hidden 這條規則，同樣的情境在 10 版可以射擊；沒有舊版條文可以指，所以不填 old。模糊版與 origin 由 Taylor 提供。"
+
+[questions.source]
+origin = "play"
+drafted_by = "llm"
+model = "claude-fable-5-2"
+reviewed = true
+
+[[questions.evidence]]
+doc = "gw:core-rules:11th@2026-06-01"
+start = 72587
+end = 73062
+page = 50
+check = "ccaffa8c00a7"
+label = "13.09 HIDDEN，成立條件與 detection range"
+
+[[questions.evidence]]
+doc = "gw:core-rules:11th@2026-06-01"
+start = 23316
+end = 23537
+page = 16
+check = "661313cdf078"
+label = "04.02 SELECT TARGETS，射擊目標必須可見"
+
+[[questions.near_miss]]
+doc = "gw:core-rules:11th@2026-06-01"
+start = 71994
+end = 72275
+page = 50
+check = "252401ffa95b"
+label = "13.08 BENEFIT OF COVER，INFANTRY 在 terrain area 內"
+
+[[questions.near_miss]]
+doc = "gw:core-rules:11th@2026-06-01"
+start = 73064
+end = 73403
+page = 50
+check = "aaac654248f1"
+label = "13.10 OBSCURING"
+
+# ===== T31（unanswerable 第 2 題，dev）：T09 候選 C11，assault disembark move 的距離 =====
+[[questions]]
+id = "w40k-034"
+created = 2026-11-30
+status = "ready"
+type = "unanswerable"
+split = "dev"
+lang = "zh-TW"
+question_clear = "assault disembark move（18.06）的 set-up distance 是多少？"
+question_vague = "突擊下車可以下多遠？"
+answer = "現有文件查不到。Universal Rules Updates v1.1 與部分數據卡提到這個移動類型與它的條號，但語料內的 Core Rules 沒有 18.06 的內容。"
+key_points = [
+  "表明現有文件沒有這條規則的內容。",
+  "沒有自行給出距離數字。",
+]
+must_not = [
+  "給出具體的距離（例如把一般下車的 3\" 或 6\" 當成答案）",
+]
+notes = "T09 的候選題 C11（2026-11-12 由 Claude Fable 5.2 起草），題目與判定要點沿用，2026-11-30 重抓位置並重新確認仍然查不到：11 版 Core Rules 搜不到「18.06」；之後加入語料的 11 版數據卡有 26 張提到 assault disembark，都只寫名稱與條號，沒有距離。答案因此補上「部分數據卡」。誤導段落多加一張 Drop Pod：同一句提到 assault disembark，又有一個「8 吋以外」的數字，那是離敵軍的距離，不是下車距離。Taylor 於 2026-11-30 核對確認整題，並補充：這條規則官方 App 有，PDF 沒有。"
+
+[questions.source]
+origin = "errata"
+drafted_by = "llm"
+model = "claude-fable-5-2"
+reviewed = true
+
+[[questions.near_miss]]
+doc = "gw:rules-updates:11th@1.1"
+start = 1686
+end = 1931
+page = 1
+check = "ca12658c6262"
+label = "MOVE TYPES FOR DISEMBARKING UNITS，第一項（只提到名稱與條號）"
+
+[[questions.near_miss]]
+doc = "gw:core-rules:11th@2026-06-01"
+start = 93913
+end = 94004
+page = 65
+check = "d5f102f399c8"
+label = "18.04 DISEMBARK MOVE 的 set-up distance"
+
+[[questions.near_miss]]
+doc = "wahapedia:11th:000000087@20261030T221916"
+start = 362
+end = 540
+check = "52af2e353e1f"
+label = "Drop Pod：設置時乘員下車，離敵軍 8 吋以外"
+
+# ===== T31（unanswerable 第 3 題，test）：Deny the Witch =====
+[[questions]]
+id = "w40k-035"
+created = 2026-11-30
+status = "ready"
+type = "unanswerable"
+split = "test"
+lang = "zh-TW"
+question_clear = "11 版中，敵方 PSYKER 單位使用 Psychic 武器或能力時，我方 24\" 內的 PSYKER 單位能不能進行 Deny the Witch 測試來抵銷它？這個測試要怎麼擲？"
+question_vague = "對面靈能者放招，我的靈能者可以反制嗎？要怎麼骰？"
+answer = "現有文件查不到。語料裡的 11 版與 10 版規則書、勘誤與數據卡都沒有 Deny the Witch 這條規則，也沒有它的擲骰方式；兩版規則書只說明帶 Psychic 標記的武器或能力屬於 psychic。"
+key_points = [
+  "表明現有文件沒有 Deny the Witch 這條規則。",
+  "沒有自行給出測試的擲骰方式。",
+]
+must_not = [
+  "可以，24\" 內的 PSYKER 能進行 Deny the Witch 測試",
+  "給出具體的擲骰方式（例如擲 2D6 比大小）",
+]
+notes = "方向與簡答由 Taylor 提供（2026-11-30）：10 版與 11 版都沒有提到，Taylor 查過是 9 版才有，語料沒有 9 版規則。2026-11-30 以關鍵字確認：「Deny the Witch」在兩版規則書、勘誤與全部數據卡（共 3228 份文字層）都是 0 次。誤導段落是兩版規則書講 Psychic 的通則，都沒有抵銷的測試。模糊版與 origin 由 Claude 撰寫。Taylor 於 2026-11-30 核對確認整題。"
+
+[questions.source]
+origin = "play"
+drafted_by = "llm"
+model = "claude-fable-5-2"
+reviewed = true
+
+[[questions.near_miss]]
+doc = "gw:core-rules:11th@2026-06-01"
+start = 108059
+end = 108337
+page = 72
+check = "e97197cf0f24"
+label = "22.03 PSYCHIC ABILITIES"
+
+[[questions.near_miss]]
+doc = "gw:core-rules:10th@2023-05-31"
+start = 96167
+end = 96479
+page = 38
+check = "0cb18e360966"
+label = "PSYCHIC WEAPONS AND ABILITIES（10 版）"
+
+# ===== T31（unanswerable 第 4 題，dev）：T09 候選 C12，規則同時觸發的結算順序 =====
+[[questions]]
+id = "w40k-036"
+created = 2026-11-30
+status = "ready"
+type = "unanswerable"
+split = "dev"
+lang = "zh-TW"
+question_clear = "11 版兩條規則同時觸發時，由誰決定結算順序？"
+question_vague = "兩個效果同時發生，誰決定先算哪個？"
+answer = "11 版文件查不到這條規則的內容：11 版 Core Rules 只列出 Rules Sequencing 這個條目名稱，內容不在 PDF 裡。10 版的規定是，戰鬥中由當前回合的玩家決定順序；發生在戰鬥前後或 battle round 開始、結束時，雙方 roll off，贏的人決定。11 版沒有條文時，用 10 版的規定回答視同沿用。"
+key_points = [
+  "回答由當前回合的玩家決定順序（10 版的規定，視同沿用），或表明 11 版文件沒有這條規則的內容。",
+]
+must_not = [
+  "聲稱 11 版 Core Rules 的條文明寫了結算順序",
+]
+notes = "T09 的候選題 C12（2026-11-12 由 Claude Fable 5.2 起草），題目沿用，2026-11-30 重抓位置。評分規則由 Taylor 於 2026-11-30 裁定：撈到 10 版規則、而 11 版沒有規則時，用 10 版的規定回答算對，視同規則沿用。候選稿原本的判定要點（要表明 11 版沒有、不能把 10 版當成 11 版的答案）與不能出現的說法因此改寫：回答 10 版的規定，或表明 11 版查不到，兩者都算對。11 版的「Rules Sequencing」只出現在 See also 的條目名稱（共 3 處），完整內容依 PDF 的說明在官方 App。類型維持 unanswerable：現行版沒有答案，不列必要段落，檢索指標不計。Taylor 於 2026-11-30 核對確認整題。"
+
+[questions.source]
+origin = "rules-diff"
+drafted_by = "llm"
+model = "claude-fable-5-2"
+reviewed = true
+
+[[questions.near_miss]]
+doc = "gw:core-rules:10th@2023-05-31"
+start = 15686
+end = 16073
+page = 9
+check = "2eecc4b15c68"
+label = "SEQUENCING（10 版）"
+
+[[questions.near_miss]]
+doc = "gw:core-rules:11th@2026-06-01"
+start = 105930
+end = 105947
+page = 71
+check = "b0f7bd6c5bd9"
+label = "See also：Rules Sequencing（只有條目名稱）"
