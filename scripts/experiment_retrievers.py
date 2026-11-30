@@ -1,12 +1,12 @@
-"""T30a 實驗用的檢索器進入點：給 `python -m eval.harness score／sanity／answer` 的 `--retriever`。
+"""T30a、T39a 實驗用的檢索器進入點：給 `python -m eval.harness score／sanity／answer` 的 `--retriever`。
 
 用法與參數見 scripts/README.md 的「experiment_retrievers.py」一節。在 repo 根目錄執行：
 
     uv run --group model python -m eval.harness score eval/dataset/w40k.toml \\
         --retriever scripts.experiment_retrievers:bm25 --retriever-params '{"chunker": "s1"}'
 
-三個函式的簽名相同：`(query, *, chunker="s1", limit=256) -> list[dict]`，回傳 eval.harness 的檢索結果格式，
-每次 100 筆（`TOP_K`）。harness 對每一題呼叫一次，所以切塊、索引、模型都在第一次呼叫時建立並快取在記憶體。
+每個函式的簽名是 `(query, *, chunker="s1", limit=256, ...) -> list[dict]`，回傳 eval.harness 的檢索結果
+格式，每次 100 筆（`TOP_K`）。harness 對每一題呼叫一次，所以切塊、索引、模型都在第一次呼叫時建立並快取在記憶體。
 
 - `bm25`：T26 的 `BM25Retriever`，參數是 T21 的選定（`BM25Config()` 的預設值），索引的文字是 chunk 的 `text`
   （前綴加範圍內的原文）。不需要 GPU 與 pgvector，切塊與建索引在記憶體裡做。
@@ -18,6 +18,16 @@
   `s1_noprefix`、`s1_noheading`、`s1_merge` 是 S1 開啟一個消融選項（T32a，
   experiments/2026-11-26-v3/README.md 第 8 節）：不加文件層的前綴、接續的塊不重複標題行、
   合併 datasheet 的相鄰小區段（名單讀 corpus.toml 的 `[chunking] merge_sections`）。
+- `hybrid`（T39a）：T34 的 `HybridRetriever`，詞彙那一路是 `bm25`（預設）或 `sparse`（`lexical`），
+  向量那一路是 `dense`，以 RRF 融合（`rrf_k` 預設 60、兩路各取 `depth` 預設 100 筆、融合後留 100 筆）。
+- `rerank`（T39a）：T35 的 `RerankRetriever` 包在 `dense`（`upstream="dense"`，預設）或 `hybrid`
+  （`upstream="hybrid"`）外面，bge-reranker-v2-m3 把上游的前 `candidates`（預設 100）筆全部重排、全部輸出。
+- 版本過濾（T36、T39a）：五個進入點都有 `version_filter`（預設 False）。開啟時每一路在取前 k 筆之前
+  只留現行版（corpus.toml 的 `current_edition`）文件的 chunk；hybrid 與 rerank 照原本的方式組合。
+- 參數的值照 experiments/2026-11-26-v3/README.md 第 2 節，預設值就是那裡的值。
+- 追蹤紀錄：環境變數 `RULES_LAWYER_TRACE` 指向一個檔案時，`hybrid` 與 `rerank` 每次查詢在檔尾加一行
+  JSON（查詢的 sha256、每筆結果在兩路的名次、rerank 的耗時與被截斷的組數），給實驗報表用。
+  harness 的評分輸出只留 `rank`、`doc`、`spans`、`tokens`，耗時也不該進評分輸出（T32 第 7 節第 11 項）。
 - token 的算法：bge-m3 的 tokenizer，不含特殊 token（experiments/2026-11-24-chunking/README.md 2.1）。
 - 文字層：`scripts.text_layers.text_root()`（環境變數 `RULES_LAWYER_TEXT_ROOT`，預設 data/w40k/text）。
 
@@ -25,14 +35,17 @@
 import，所以只 import 這個模組（例如 CI 的測試）不需要 dependency group「model」。
 
 測試替換依賴的地方（tests/test_experiment_retrievers.py）：`make_token_counter`、`make_embedder`、
-`open_index` 三個模組層級的函式，以及 `reset()` 清掉快取。
+`open_index`、`make_scorer` 四個模組層級的函式，以及 `reset()` 清掉快取。
 """
 
 from __future__ import annotations
 
 import functools
+import hashlib
 import json
+import os
 import sys
+import time
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -56,12 +69,19 @@ from rules_lawyer.ingest import (  # noqa: E402
 from rules_lawyer.ingest.corpus import load_corpus  # noqa: E402
 from rules_lawyer.ingest.run import layers_digest  # noqa: E402
 from rules_lawyer.retrieval import (  # noqa: E402
+    DEFAULT_CANDIDATES,
+    DEFAULT_DEPTH,
+    DEFAULT_RRF_K,
     DEFAULT_SCHEMA,
     BM25Retriever,
     EmbeddingConfig,
+    HybridRetriever,
     PgVectorIndex,
     PgVectorRetriever,
+    RerankRetriever,
+    Scorer,
     connect,
+    text_lookup,
 )
 from scripts.text_layers import text_root  # noqa: E402
 
@@ -84,6 +104,20 @@ EMBEDDING = EmbeddingConfig(max_length=512, batch_size=32)
 
 # 索引表的 COMMENT 存建表時的設定，檢索時比對，避免拿錯表或拿到舊的表
 INDEX_FORMAT = "rules-lawyer/t30a-vector-index@1"
+
+# v3（T39a）：hybrid 與 rerank 的選項。數值照 experiments/2026-11-26-v3/README.md 第 2 節
+LEXICAL_ROUTES = ("bm25", "sparse")
+DEFAULT_LEXICAL = "bm25"
+UPSTREAMS = ("dense", "hybrid")
+DEFAULT_UPSTREAM = "dense"
+# 2.2：RRF 的 k 是 60、兩路各取 100 筆；融合後留 TOP_K（100）筆
+V3_RRF_K = DEFAULT_RRF_K
+V3_DEPTH = DEFAULT_DEPTH
+# 2.3：rerank 的候選是上一步的前 100 筆全部，全部輸出
+V3_CANDIDATES = DEFAULT_CANDIDATES
+# 追蹤紀錄（JSONL）的路徑；沒有設定就不寫
+TRACE_ENV = "RULES_LAWYER_TRACE"
+TRACE_FORMAT = "rules-lawyer/t39a-trace@1"
 
 
 def check_params(chunker: str, limit: int) -> None:
@@ -118,6 +152,14 @@ def make_token_counter() -> Callable[[str], int]:
     return count
 
 
+def make_scorer() -> Scorer:
+    """bge-reranker-v2-m3 的打分器（`rules_lawyer.retrieval.BgeReranker`），設定是 T35 的預設值
+    （fp16、`max_length` 1,024、batch 16）。模型在第一次打分時才載入，需要 dependency group「model」。"""
+    from rules_lawyer.retrieval import BgeReranker
+
+    return BgeReranker()
+
+
 def make_embedder() -> Any:
     """bge-m3 的 embedder（`rules_lawyer.retrieval.BgeM3Embedder`），設定是 `EMBEDDING`。"""
     from rules_lawyer.retrieval import BgeM3Embedder
@@ -141,6 +183,11 @@ def token_counter() -> Callable[[str], int]:
 @functools.cache
 def embedder() -> Any:
     return make_embedder()
+
+
+@functools.cache
+def scorer() -> Scorer:
+    return make_scorer()
 
 
 @functools.cache
@@ -308,15 +355,44 @@ def check_index(index: Any, chunker: str, limit: int) -> None:
         )
 
 
-@functools.cache
-def bm25_retriever(chunker: str, limit: int) -> BM25Retriever:
-    return BM25Retriever(chunk_set(chunker, limit).chunks, top_k=TOP_K)
+def filter_edition(version_filter: bool) -> str | None:
+    """版本過濾開啟時要留下的版次（語料設定的現行版）；關閉時是 None。"""
+    if not isinstance(version_filter, bool):
+        raise ValueError(f"version_filter 要是 true 或 false，收到 {version_filter!r}")
+    if not version_filter:
+        return None
+    edition = current_edition()
+    if edition is None:
+        raise ValueError(f"{CORPUS} 沒有設定 [corpus] current_edition，無法做版本過濾")
+    return edition
 
 
 @functools.cache
-def vector_retriever(mode: str, chunker: str, limit: int) -> PgVectorRetriever:
+def bm25_retriever(
+    chunker: str, limit: int, edition: str | None = None
+) -> BM25Retriever:
+    """`edition` 不是 None 時開啟版本過濾（T36）：只留那個版次的文件切出來的 chunk。"""
+    return BM25Retriever(
+        chunk_set(chunker, limit).chunks,
+        top_k=TOP_K,
+        edition=edition,
+        edition_of=None if edition is None else edition_of(),
+    )
+
+
+@functools.cache
+def vector_index(chunker: str, limit: int) -> Any:
+    """`chunks_<chunker>_<limit>` 的索引，檢查過設定（同一張表只開一次連線）。"""
     index = open_index(table_name(chunker, limit))
     check_index(index, chunker, limit)
+    return index
+
+
+@functools.cache
+def vector_retriever(
+    mode: str, chunker: str, limit: int, edition: str | None = None
+) -> PgVectorRetriever:
+    index = vector_index(chunker, limit)
     model = embedder()
     if mode == "dense":
 
@@ -327,7 +403,78 @@ def vector_retriever(mode: str, chunker: str, limit: int) -> PgVectorRetriever:
         def embed_query(query: str) -> Any:
             return model.encode([query]).sparse[0]
 
-    return PgVectorRetriever(index, embed_query, mode=mode, top_k=TOP_K)
+    return PgVectorRetriever(
+        index, embed_query, mode=mode, top_k=TOP_K, edition=edition
+    )
+
+
+def lexical_retriever(
+    lexical: str, chunker: str, limit: int, edition: str | None
+) -> Any:
+    """hybrid 的詞彙那一路：`bm25` 或 bge-m3 `sparse`（A4、B4）。"""
+    if lexical == "bm25":
+        return bm25_retriever(chunker, limit, edition)
+    return vector_retriever("sparse", chunker, limit, edition)
+
+
+@functools.cache
+def hybrid_retriever(
+    chunker: str,
+    limit: int,
+    lexical: str,
+    edition: str | None,
+    rrf_k: int | float,
+    depth: int,
+) -> HybridRetriever:
+    """T34 的 hybrid：詞彙那一路加 dense，RRF 融合，同分時向量那一路優先，融合後留 TOP_K 筆。"""
+    return HybridRetriever(
+        lexical_retriever(lexical, chunker, limit, edition),
+        vector_retriever("dense", chunker, limit, edition),
+        k=rrf_k,
+        depth=depth,
+        top_k=TOP_K,
+        priority="vector",
+    )
+
+
+class _Timed:
+    """包住上游檢索器：記下最近一次查詢的結果與耗時，給追蹤紀錄用（不改結果）。"""
+
+    def __init__(self, upstream: Any) -> None:
+        self.upstream = upstream
+        self.last_results: list[Any] = []
+        self.last_seconds = 0.0
+
+    def __call__(self, query: str, n: int) -> list[Any]:
+        started = time.perf_counter()
+        results = list(self.upstream(query, n))
+        self.last_seconds = time.perf_counter() - started
+        self.last_results = results
+        return results
+
+
+@functools.cache
+def rerank_retriever(
+    chunker: str,
+    limit: int,
+    upstream: str,
+    lexical: str,
+    edition: str | None,
+    rrf_k: int | float,
+    depth: int,
+    candidates: int,
+) -> RerankRetriever:
+    """T35 的 rerank 包在 `upstream`（dense 或 hybrid）外面；打分的文字是 chunk 的 `text`。"""
+    if upstream == "hybrid":
+        base: Any = hybrid_retriever(chunker, limit, lexical, edition, rrf_k, depth)
+    else:
+        base = vector_retriever("dense", chunker, limit, edition)
+    return RerankRetriever(
+        _Timed(base),
+        text_lookup(chunk_set(chunker, limit).chunks),
+        scorer(),
+        candidates=candidates,
+    )
 
 
 def reset() -> None:
@@ -335,6 +482,7 @@ def reset() -> None:
     for cached in (
         token_counter,
         embedder,
+        scorer,
         layers,
         edition_of,
         current_edition,
@@ -342,33 +490,212 @@ def reset() -> None:
         merge_sections,
         chunk_set,
         bm25_retriever,
+        vector_index,
         vector_retriever,
+        hybrid_retriever,
+        rerank_retriever,
     ):
         cached.cache_clear()
+
+
+# ---------------------------------------------------------------- 追蹤紀錄
+
+
+def query_sha256(query: str) -> str:
+    """追蹤紀錄用查詢的 sha256 對回題目，不寫查詢的原文。"""
+    return hashlib.sha256(query.encode("utf-8")).hexdigest()
+
+
+def route_ranks(result: Any) -> list[int | None] | None:
+    """hybrid 結果的 `ranks`（詞彙、向量兩路的名次）；不是 hybrid 的結果回傳 None。"""
+    ranks = result.get("ranks") if isinstance(result, dict) else None
+    if ranks is None:
+        return None
+    return [ranks.get("lexical"), ranks.get("vector")]
+
+
+def write_trace(record: dict[str, Any]) -> None:
+    """環境變數 `RULES_LAWYER_TRACE` 有設定時，把 `record` 以一行 JSON 加在那個檔案的最後。"""
+    path = os.environ.get(TRACE_ENV)
+    if not path:
+        return
+    target = Path(path)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    with target.open("a", encoding="utf-8") as f:
+        f.write(json.dumps({"format": TRACE_FORMAT, **record}, sort_keys=True) + "\n")
+
+
+# ---------------------------------------------------------------- 參數檢查
+
+
+def _check_choice(name: str, value: Any, choices: Sequence[str]) -> None:
+    if value not in choices:
+        raise ValueError(f"{name} 要是 {'、'.join(choices)} 之一，收到 {value!r}")
+
+
+def _check_positive_int(name: str, value: Any) -> None:
+    if not isinstance(value, int) or isinstance(value, bool) or value < 1:
+        raise ValueError(f"{name} 要是正整數，收到 {value!r}")
+
+
+def _check_rrf_k(value: Any) -> None:
+    if not isinstance(value, int | float) or isinstance(value, bool) or value < 0:
+        raise ValueError(f"rrf_k 要是非負的數字，收到 {value!r}")
 
 
 # ---------------------------------------------------------------- 進入點
 
 
 def bm25(
-    query: str, *, chunker: str = DEFAULT_CHUNKER, limit: int = DEFAULT_LIMIT
+    query: str,
+    *,
+    chunker: str = DEFAULT_CHUNKER,
+    limit: int = DEFAULT_LIMIT,
+    version_filter: bool = False,
 ) -> list[dict[str, Any]]:
-    """BM25（T26、T21 的參數）檢索 `chunker`／`limit` 切出來的 chunk，回傳前 100 筆。"""
+    """BM25（T26、T21 的參數）檢索 `chunker`／`limit` 切出來的 chunk，回傳前 100 筆。
+
+    `version_filter` 為 True 時只留現行版文件的 chunk（取前 100 筆之前過濾，IDF 仍來自完整索引）。
+    """
     check_params(chunker, limit)
-    return bm25_retriever(chunker, limit)(query)
+    return bm25_retriever(chunker, limit, filter_edition(version_filter))(query)
 
 
 def dense(
-    query: str, *, chunker: str = DEFAULT_CHUNKER, limit: int = DEFAULT_LIMIT
+    query: str,
+    *,
+    chunker: str = DEFAULT_CHUNKER,
+    limit: int = DEFAULT_LIMIT,
+    version_filter: bool = False,
 ) -> list[dict[str, Any]]:
-    """bge-m3 dense，在 pgvector 上以 cosine 精確搜尋，回傳前 100 筆。"""
+    """bge-m3 dense，在 pgvector 上以 cosine 精確搜尋，回傳前 100 筆。`version_filter` 同 `bm25`。"""
     check_params(chunker, limit)
-    return vector_retriever("dense", chunker, limit)(query)
+    edition = filter_edition(version_filter)
+    return vector_retriever("dense", chunker, limit, edition)(query)
 
 
 def sparse(
-    query: str, *, chunker: str = DEFAULT_CHUNKER, limit: int = DEFAULT_LIMIT
+    query: str,
+    *,
+    chunker: str = DEFAULT_CHUNKER,
+    limit: int = DEFAULT_LIMIT,
+    version_filter: bool = False,
 ) -> list[dict[str, Any]]:
     """bge-m3 sparse（lexical weights），在 pgvector 上以內積精確搜尋，回傳前 100 筆（分數大於 0 的）。"""
     check_params(chunker, limit)
-    return vector_retriever("sparse", chunker, limit)(query)
+    edition = filter_edition(version_filter)
+    return vector_retriever("sparse", chunker, limit, edition)(query)
+
+
+def hybrid(
+    query: str,
+    *,
+    chunker: str = DEFAULT_CHUNKER,
+    limit: int = DEFAULT_LIMIT,
+    lexical: str = DEFAULT_LEXICAL,
+    version_filter: bool = False,
+    rrf_k: int | float = V3_RRF_K,
+    depth: int = V3_DEPTH,
+) -> list[dict[str, Any]]:
+    """hybrid（T34）：詞彙那一路（`lexical`：`bm25` 或 `sparse`）與 dense 各取 `depth` 筆，
+    以 RRF（`rrf_k`）融合，回傳前 100 筆。`version_filter` 開啟時兩路都先過濾再取筆數。"""
+    check_params(chunker, limit)
+    _check_choice("lexical", lexical, LEXICAL_ROUTES)
+    _check_rrf_k(rrf_k)
+    _check_positive_int("depth", depth)
+    edition = filter_edition(version_filter)
+    results = hybrid_retriever(chunker, limit, lexical, edition, rrf_k, depth)(query)
+    write_trace(
+        {
+            "entry": "hybrid",
+            "params": {
+                "chunker": chunker,
+                "limit": limit,
+                "lexical": lexical,
+                "version_filter": version_filter,
+                "rrf_k": rrf_k,
+                "depth": depth,
+            },
+            "query_sha256": query_sha256(query),
+            "routes": [route_ranks(r) for r in results],
+        }
+    )
+    return results
+
+
+def rerank(
+    query: str,
+    *,
+    chunker: str = DEFAULT_CHUNKER,
+    limit: int = DEFAULT_LIMIT,
+    upstream: str = DEFAULT_UPSTREAM,
+    lexical: str | None = None,
+    version_filter: bool = False,
+    rrf_k: int | float | None = None,
+    depth: int | None = None,
+    candidates: int = V3_CANDIDATES,
+) -> list[dict[str, Any]]:
+    """rerank（T35）：向上游（`upstream`：`dense` 或 `hybrid`）要前 `candidates` 筆，
+    bge-reranker-v2-m3 全部打分、依分數重排、全部輸出（同分維持上游的順序）。
+
+    `lexical`、`rrf_k`、`depth` 是 hybrid 的參數，只在 `upstream="hybrid"` 時能給（沒給用
+    `hybrid` 的預設值）；`upstream="dense"` 時給了就丟出 `ValueError`，避免以為有作用。
+    """
+    check_params(chunker, limit)
+    _check_choice("upstream", upstream, UPSTREAMS)
+    _check_positive_int("candidates", candidates)
+    if upstream == "dense":
+        given = [
+            name
+            for name, value in (
+                ("lexical", lexical),
+                ("rrf_k", rrf_k),
+                ("depth", depth),
+            )
+            if value is not None
+        ]
+        if given:
+            raise ValueError(
+                f"upstream 是 dense 時不能給 {'、'.join(given)}（那是 hybrid 的參數）"
+            )
+    lexical = DEFAULT_LEXICAL if lexical is None else lexical
+    rrf_k = V3_RRF_K if rrf_k is None else rrf_k
+    depth = V3_DEPTH if depth is None else depth
+    _check_choice("lexical", lexical, LEXICAL_ROUTES)
+    _check_rrf_k(rrf_k)
+    _check_positive_int("depth", depth)
+    edition = filter_edition(version_filter)
+    retriever = rerank_retriever(
+        chunker, limit, upstream, lexical, edition, rrf_k, depth, candidates
+    )
+    started = time.perf_counter()
+    results = retriever(query)
+    total = time.perf_counter() - started
+    timed: _Timed = retriever.upstream
+    upstream_results = timed.last_results
+    params: dict[str, Any] = {
+        "chunker": chunker,
+        "limit": limit,
+        "upstream": upstream,
+        "version_filter": version_filter,
+        "candidates": candidates,
+    }
+    if upstream == "hybrid":
+        params.update({"lexical": lexical, "rrf_k": rrf_k, "depth": depth})
+    write_trace(
+        {
+            "entry": "rerank",
+            "params": params,
+            "query_sha256": query_sha256(query),
+            # 每筆結果在 hybrid 兩路的名次（上游是 dense 時是 None）與在上游的名次
+            "routes": [
+                route_ranks(upstream_results[r["upstream_rank"] - 1]) for r in results
+            ],
+            "upstream_ranks": [r["upstream_rank"] for r in results],
+            "pairs": len(results),
+            "truncated": retriever.last_truncated,
+            "upstream_seconds": timed.last_seconds,
+            "rerank_seconds": total - timed.last_seconds,
+        }
+    )
+    return results

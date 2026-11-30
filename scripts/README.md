@@ -643,13 +643,15 @@ stdout 印出寫入的路徑、段數與每段文件的 token 數；覆寫時另
 
 ### 用途
 
-T30a（v1／v2 實驗）的檢索器進入點，給 `python -m eval.harness score`、`sanity`、`answer` 的 `--retriever` 用。三個函式：
+T30a（v1／v2 實驗）與 T39a（v3 消融實驗）的檢索器進入點，給 `python -m eval.harness score`、`sanity`、`answer` 的 `--retriever` 用。五個函式：
 
 | 函式 | 檢索器 | 需要 |
 |---|---|---|
 | `scripts.experiment_retrievers:bm25` | T26 的 `BM25Retriever`，參數是 T21 的選定（`BM25Config()` 的預設值），索引的文字是 chunk 的 `text`（前綴加範圍內的原文） | 文字層、bge-m3 的 tokenizer（切塊用） |
 | `scripts.experiment_retrievers:dense` | T28 的 `PgVectorRetriever`，bge-m3 dense，cosine 精確搜尋 | 再加 GPU、pgvector，與 `build_vector_index.py` 建好的索引 |
 | `scripts.experiment_retrievers:sparse` | 同上，bge-m3 sparse（lexical weights），內積精確搜尋，只回傳分數大於 0 的 | 同上 |
+| `scripts.experiment_retrievers:hybrid` | T34 的 `HybridRetriever`：詞彙那一路（`bm25` 或 `sparse`）與 `dense` 各取前 `depth` 筆，以 RRF 融合，回傳前 100 筆；同分時向量那一路優先（T39a） | 同 `dense` |
+| `scripts.experiment_retrievers:rerank` | T35 的 `RerankRetriever` 包在 `dense` 或 `hybrid` 外面：bge-reranker-v2-m3（fp16、`max_length` 1,024、batch 16）把上游的前 `candidates` 筆全部打分、重排、全部輸出，同分維持上游的順序（T39a） | 同 `dense`，再加 reranker 的 VRAM |
 
 - 切塊器：`chunker="s1"` 是切塊器 B（T25 的 `chunk_document_structured`，標題樣式讀 `corpora/w40k/corpus.toml` 的 `[chunking] heading_pattern`）；`chunker="f2"` 是切塊器 A（T24 的 `chunk_document`）。補充組 f2a 是 `chunker="f2"` 加上較小的 `limit`。
 - S1 的消融選項（T32a，給 T39a 的 v3 消融實驗用；定義見 `experiments/2026-11-26-v3/README.md` 第 8 節）。三個值都是 S1 只開一個選項，其餘規則不變：
@@ -659,6 +661,8 @@ T30a（v1／v2 實驗）的檢索器進入點，給 `python -m eval.harness scor
   | `s1_noprefix` | 不加前綴（A1，8.1）：`text` 不含文件層的前綴（PDF 的文件標題、datasheet 的 `header`） | 範圍、`section`／`part`／`parts` 相同，只改 `text` 與重算的 `tokens`；接續的塊仍然有標題行 |
   | `s1_noheading` | 不重複標題行（A2，8.2）：接續的塊（`part` 2 以上）的 `text` 不加標題行 | 範圍、`section`／`part`／`parts` 相同，只有接續的塊的 `text` 與 `tokens` 不同；文件層的前綴仍然在 |
   | `s1_merge` | 合併 datasheet 的相鄰小區段（A3，8.3）：`corpus.toml` 的 `[chunking] merge_sections` 名單裡的段落（`points`、`transport`、`leader`、`attached_by`）不當強制斷點，接在前一個有斷點的段落後面一起裝箱 | PDF 的切法相同；datasheet 的塊數變少，併在一起的塊 `section` 是開啟這一組的段落（通常是 `composition`）。名單是空的時丟出 `ValueError` |
+- 版本過濾（T36）：五個函式都有 `version_filter`，預設關閉。開啟時每一路在取前 100 筆**之前**只留現行版文件（`corpora/w40k/corpus.toml` 的 `[corpus] current_edition`，對照表是文字層紀錄的 `edition`）切出來的 chunk；分數不變，BM25 的 IDF 仍來自完整的索引。hybrid 開啟時兩路都過濾；rerank 的候選來自已過濾的上游。
+- v3 的參數值照 `experiments/2026-11-26-v3/README.md` 第 2 節，函式的預設值就是那裡的值（RRF 的 k 60、兩路各取 100 筆、rerank 候選 100 筆）。
 - token 的算法：bge-m3 的 tokenizer，不含特殊 token；上限含前綴（`experiments/2026-11-24-chunking/README.md` 2.1、2.4）。
 - 每次回傳 100 筆（`TOP_K`），結果格式是 eval.harness 的檢索結果（`rank`、`doc`、`spans`、`tokens`，另有 `score` 給分析用）。
 - harness 對每一題呼叫一次函式，所以文字層、chunk、BM25 索引、bge-m3 模型與資料庫連線都在第一次呼叫時建立，快取在記憶體裡。
@@ -670,7 +674,8 @@ T30a（v1／v2 實驗）的檢索器進入點，給 `python -m eval.harness scor
 - 在 repo 根目錄執行，`scripts.experiment_retrievers` 才 import 得到。
 - 文字層已經抽到 `data/w40k/text/`（或 `RULES_LAWYER_TEXT_ROOT` 指定的目錄）。
 - `dense`、`sparse`：pgvector 服務在執行（`docker compose up -d`），`.env` 有連線設定（`rules_lawyer.retrieval.connection_settings`）；索引表 `rules_lawyer.chunks_<chunker>_<limit>` 已用 `build_vector_index.py` 建好。
-- VRAM：bge-m3（fp16）約 1.1GB，`dense`、`sparse` 只在查詢時用它。
+- VRAM：bge-m3（fp16）約 1.1GB，`dense`、`sparse`、`hybrid` 只在查詢時用它。`rerank` 另外載入 bge-reranker-v2-m3（fp16）約 1.1GB，一個 batch 的 token 上限是 1,024 × 16（T16 量過的組合）。
+- `version_filter`：索引表要有 `edition` 欄位，T36 之前建的表先用 `build_vector_index.py --set-editions` 補上。
 
 ### 用法與參數
 
@@ -685,27 +690,57 @@ uv run --group model python -m eval.harness score eval/dataset/w40k.toml \
     --retriever scripts.experiment_retrievers:dense --retriever-params '{"chunker": "f2", "limit": 99}' \
     --out data/runs/v1v2/f2a-dense.json
 
-# BM25，S1 不加前綴（v3 的 A1）
+# BM25，S1 不加前綴
 uv run --group model python -m eval.harness score eval/dataset/w40k.toml \
     --retriever scripts.experiment_retrievers:bm25 --retriever-params '{"chunker": "s1_noprefix"}' \
-    --out data/runs/v3/a1-bm25.json
+    --out data/runs/noprefix-bm25.json
+
+# dense 加版本過濾（v3 的 C4）
+uv run --group model python -m eval.harness score eval/dataset/w40k.toml \
+    --retriever scripts.experiment_retrievers:dense \
+    --retriever-params '{"chunker": "s1", "version_filter": true}' \
+    --out data/runs/v3/c4-dense-vf.json
+
+# hybrid（BM25 加 dense）加版本過濾（v3 的 C6），追蹤紀錄寫到 trace/
+RULES_LAWYER_TRACE=data/runs/v3/trace/c6-hybrid-vf.jsonl \
+uv run --group model python -m eval.harness score eval/dataset/w40k.toml \
+    --retriever scripts.experiment_retrievers:hybrid \
+    --retriever-params '{"chunker": "s1", "lexical": "bm25", "rrf_k": 60, "depth": 100, "version_filter": true}' \
+    --out data/runs/v3/c6-hybrid-vf.json
+
+# 全開：hybrid、rerank、版本過濾（v3 的 C8）
+uv run --group model python -m eval.harness score eval/dataset/w40k.toml \
+    --retriever scripts.experiment_retrievers:rerank \
+    --retriever-params '{"chunker": "s1", "upstream": "hybrid", "lexical": "bm25", "rrf_k": 60, "depth": 100, "candidates": 100, "version_filter": true}' \
+    --out data/runs/v3/c8-hybrid-rr-vf.json
 ```
+
+v3 的 17 個設定與 22 組配對比較的完整指令在 `experiments/2026-11-30-v3-ablation/run.sh`。
 
 | 參數（`--retriever-params` 的鍵） | 說明 |
 |---|---|
 | `chunker` | `s1`、`f2`、`s1_noprefix`、`s1_noheading`、`s1_merge` 之一，預設 `s1`（後三個的意思見「用途」） |
 | `limit` | chunk 的 token 上限（含前綴），正整數，預設 `256` |
+| `version_filter` | 五個函式都有。`true` 時只留現行版文件的 chunk（每一路取前 k 筆之前過濾），預設 `false` |
+| `lexical` | `hybrid`、`rerank`：hybrid 的詞彙那一路，`bm25`（預設）或 `sparse`（bge-m3 sparse） |
+| `rrf_k` | `hybrid`、`rerank`：RRF 的 k，非負數，預設 `60` |
+| `depth` | `hybrid`、`rerank`：兩路各取幾筆，正整數，預設 `100` |
+| `upstream` | `rerank`：上游檢索器，`dense`（預設）或 `hybrid`。`dense` 時不能給 `lexical`、`rrf_k`、`depth`（給了丟出 `ValueError`，避免以為有作用） |
+| `candidates` | `rerank`：向上游要幾筆候選、全部打分，正整數，預設 `100` |
 
 | 環境變數 | 說明 |
 |---|---|
 | `RULES_LAWYER_TEXT_ROOT` | 文字層的根目錄，見「text_layers.py」一節 |
 | `POSTGRES_USER`、`POSTGRES_DB`、`POSTGRES_PASSWORD`、`PGVECTOR_PORT`、`PGVECTOR_HOST` | pgvector 的連線設定，沒有設定的從 repo 根目錄的 `.env` 讀 |
+| `RULES_LAWYER_TRACE` | 追蹤紀錄（JSONL）的路徑。有設定時，`hybrid`、`rerank` 每次查詢在檔尾加一行 JSON：查詢的 sha256（不寫查詢原文）、參數、每筆結果在詞彙與向量兩路的名次（`routes`）；`rerank` 另有每筆在上游的名次、打分的組數、被截斷的組數、rerank 與上游各花的秒數。harness 的評分輸出只留 `rank`、`doc`、`spans`、`tokens`，這些給實驗報表用的數字放這裡。沒有設定就不寫 |
 
 `--retriever-params` 會列入 harness 的設定雜湊：`{"chunker": "s1"}` 與 `{"chunker": "s1", "limit": 256}` 檢索結果相同，但設定雜湊不同。重跑要比對輸出時，參數照原本的寫法給。
 
 ### 冪等行為
 
-只讀取文字層與索引表，不寫入。同一份文字層、同一個索引，檢索結果相同（BM25 與 pgvector 精確搜尋同分時都依 chunk 的順序排），所以 `score` 重跑的輸出逐字相同。
+只讀取文字層與索引表，不寫入。同一份文字層、同一個索引，檢索結果相同（BM25 與 pgvector 精確搜尋同分時都依 chunk 的順序排），所以 `bm25` 的 `score` 重跑輸出逐字相同。`dense`、`sparse`、`rerank` 是 GPU 的 fp16 推論，換環境可能有微小差異。
+
+追蹤紀錄是加在檔尾，重跑前要自己刪掉舊檔（`run.sh` 會刪）。
 
 `dense`、`sparse` 在第一次查詢前檢查索引表的 COMMENT（`build_vector_index.py` 寫入）：切塊器、上限、embedding 的模型與 `max_length` 要和這次相同，表的筆數要和記錄的 chunk 數相同；不符時丟出 `RuntimeError`；harness 沒有接住這個例外，會印出 traceback、以結束碼 `1` 結束。
 
@@ -713,11 +748,13 @@ uv run --group model python -m eval.harness score eval/dataset/w40k.toml \
 
 回傳 eval.harness 的檢索結果（`list[dict]`），不印任何東西。輸出由 harness 寫，只有 ID、範圍、token 數與分數，不含語料原文。
 
-測試（`tests/test_experiment_retrievers.py`）換掉的依賴：`make_token_counter`、`make_embedder`、`open_index`、`write_index_meta`、`read_index_meta`，換完呼叫 `reset()` 清掉快取。
+測試（`tests/test_experiment_retrievers.py`）換掉的依賴：`make_token_counter`、`make_embedder`、`open_index`、`make_scorer`、`write_index_meta`、`read_index_meta`，換完呼叫 `reset()` 清掉快取。
+
+`hybrid` 的每筆結果另有 `score`（RRF 分數）與 `ranks`（兩路的名次）；`rerank` 的另有 `score`（rerank 分數）、`upstream_rank`、`upstream_score`。harness 不讀這些欄位。
 
 ### 會改動的外部物件
 
-無。只讀取文字層與 pgvector 的索引表（`rules_lawyer` schema）。
+只讀取文字層與 pgvector 的索引表（`rules_lawyer` schema）。設定了 `RULES_LAWYER_TRACE` 時，在那個檔案的最後加行（目錄不存在會建立）。
 
 ## build_vector_index.py
 
