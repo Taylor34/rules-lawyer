@@ -15,6 +15,9 @@
 - `chunker`：`s1` 是切塊器 B（T25 的 `chunk_document_structured`，標題樣式讀 corpora/w40k/corpus.toml），
   `f2` 是切塊器 A（T24 的 `chunk_document`）。`limit` 是 token 上限（含前綴）。
   補充組 f2a 就是 `chunker="f2"` 加上較小的 `limit`。
+  `s1_noprefix`、`s1_noheading`、`s1_merge` 是 S1 開啟一個消融選項（T32a，
+  experiments/2026-11-26-v3/README.md 第 8 節）：不加文件層的前綴、接續的塊不重複標題行、
+  合併 datasheet 的相鄰小區段（名單讀 corpus.toml 的 `[chunking] merge_sections`）。
 - token 的算法：bge-m3 的 tokenizer，不含特殊 token（experiments/2026-11-24-chunking/README.md 2.1）。
 - 文字層：`scripts.text_layers.text_root()`（環境變數 `RULES_LAWYER_TEXT_ROOT`，預設 data/w40k/text）。
 
@@ -62,7 +65,9 @@ from rules_lawyer.retrieval import (  # noqa: E402
 )
 from scripts.text_layers import text_root  # noqa: E402
 
-CHUNKERS = ("s1", "f2")
+CHUNKERS = ("s1", "f2", "s1_noprefix", "s1_noheading", "s1_merge")
+# 切塊器 B（S1 與它的消融選項）的 chunker 值
+STRUCTURED = ("s1", "s1_noprefix", "s1_noheading", "s1_merge")
 DEFAULT_CHUNKER = "s1"
 # README 第 3 節控制變因 6
 DEFAULT_LIMIT = 256
@@ -152,6 +157,28 @@ def heading_pattern() -> str | None:
     return load_corpus(CORPUS).heading_pattern
 
 
+@functools.cache
+def merge_sections() -> tuple[str, ...]:
+    """`s1_merge` 合併的 datasheet 段落名單（corpus.toml 的 `[chunking] merge_sections`）。"""
+    return load_corpus(CORPUS).merge_sections
+
+
+def structured_options(chunker: str) -> dict[str, Any]:
+    """切塊器 B 的 chunker 值對應的消融選項（`chunk_document_structured` 的關鍵字參數）。"""
+    if chunker == "s1_noprefix":
+        return {"doc_prefix": False}
+    if chunker == "s1_noheading":
+        return {"heading_prefix": False}
+    if chunker == "s1_merge":
+        names = merge_sections()
+        if not names:
+            raise ValueError(
+                f"{CORPUS} 的 [chunking] 沒有 merge_sections，s1_merge 無法切塊"
+            )
+        return {"merge_sections": names}
+    return {}
+
+
 @dataclass(frozen=True)
 class ChunkSet:
     """一組 chunk：切塊器、上限、全部 chunk、超過上限的塊數與 chunk 集合的雜湊。"""
@@ -171,13 +198,19 @@ def make_chunks(
 ) -> ChunkSet:
     """依 `chunker` 與 `limit` 切 `docs` 的每一份文件，chunk 依文件順序、文件內的順序串起來。"""
     check_params(chunker, limit)
-    pattern = heading_pattern() if chunker == "s1" else None
+    structured = chunker in STRUCTURED
+    pattern = heading_pattern() if structured else None
+    options = structured_options(chunker) if structured else {}
     out: list[Chunk] = []
     over = 0
     for layer in docs:
-        if chunker == "s1":
+        if structured:
             result = chunk_document_structured(
-                layer, count_tokens=count_tokens, heading_pattern=pattern, limit=limit
+                layer,
+                count_tokens=count_tokens,
+                heading_pattern=pattern,
+                limit=limit,
+                **options,
             )
         else:
             result = chunk_document(layer, count_tokens=count_tokens, limit=limit)
@@ -292,6 +325,7 @@ def reset() -> None:
         embedder,
         layers,
         heading_pattern,
+        merge_sections,
         chunk_set,
         bm25_retriever,
         vector_retriever,

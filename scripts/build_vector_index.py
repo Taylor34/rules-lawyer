@@ -4,6 +4,7 @@
 
     uv run --group model python scripts/build_vector_index.py --chunker s1
     uv run --group model python scripts/build_vector_index.py --chunker f2 --limit 99
+    uv run --group model python scripts/build_vector_index.py --chunker s1_merge
 
 - 切塊、token 的算法、embedding 的設定都和 `scripts/experiment_retrievers.py` 共用同一份程式，
   檢索時（`dense`、`sparse`）用的就是這裡建的表：`rules_lawyer.chunks_<chunker>_<limit>`。
@@ -123,7 +124,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         "--chunker",
         choices=er.CHUNKERS,
         required=True,
-        help="s1（切塊器 B）或 f2（切塊器 A）",
+        help="s1（切塊器 B）、f2（切塊器 A），或 S1 的消融選項 s1_noprefix、s1_noheading、s1_merge",
     )
     parser.add_argument(
         "--limit",

@@ -31,6 +31,16 @@
 - 每一塊帶 `section`（斷點的行起點與標籤）與 `part`／`parts`（2.5）。第一個斷點之前的文字
   不屬於任何條文，三個欄位都是空值。PDF 的標籤是標題行的原文，datasheet 的標籤是段落的 `name`。
 - 沒有任何強制斷點的文件，輸出和切塊器 A 完全相同。
+
+切塊器 B 的消融選項（experiments/2026-11-26-v3/README.md 第 8 節）：預設都關閉，一次只開一個；
+全部關閉時就是 S1。
+
+- 不加前綴（8.1，`doc_prefix=False`）、不重複標題行（8.2，`heading_prefix=False`）：
+  範圍照 S1 決定（前綴照樣算進上限），再把文件層的前綴或接續塊的標題行從 `text` 拿掉，
+  `tokens` 用拿掉之後的文字重算。範圍、`section`、`part`、`parts` 和 S1 相同。
+- 合併 datasheet 的相鄰小區段（8.3，`merge_sections`）：名單裡的段落第一行不當強制斷點，
+  接在前一個有斷點的段落後面一起裝箱。名單是語料設定（corpus.toml 的
+  `[chunking] merge_sections`），只作用在有 `sections` 的文件。
 """
 
 from __future__ import annotations
@@ -39,7 +49,7 @@ import bisect
 import hashlib
 import json
 import re
-from collections.abc import Callable, Iterable, Iterator, Sequence
+from collections.abc import Callable, Collection, Iterable, Iterator, Sequence
 from dataclasses import dataclass
 from typing import Any
 
@@ -278,11 +288,23 @@ def section_breaks(text: str, sections: Sequence[dict[str, Any]]) -> list[Break]
     return [found[lo] for lo in sorted(found)]
 
 
-def document_breaks(layer: TextLayer, heading_pattern: str | None) -> list[Break]:
-    """一份文件的強制斷點：紀錄有 `sections` 用段落，否則用標題樣式；沒有樣式就沒有斷點。"""
+def document_breaks(
+    layer: TextLayer,
+    heading_pattern: str | None,
+    *,
+    merge_sections: Collection[str] = (),
+) -> list[Break]:
+    """一份文件的強制斷點：紀錄有 `sections` 用段落，否則用標題樣式；沒有樣式就沒有斷點。
+
+    `merge_sections` 是消融選項「合併 datasheet 的相鄰小區段」（v3 README 8.3）的段落名單：
+    名單裡的段落不當強制斷點，只看名稱、不看大小。只作用在有 `sections` 的文件。
+    """
     sections = layer.record.get("sections")
     if sections is not None:
-        return section_breaks(layer.text, sections)
+        merged = set(merge_sections)
+        return section_breaks(
+            layer.text, [s for s in sections if s["name"] not in merged]
+        )
     if heading_pattern is None:
         return []
     return heading_breaks(layer.text, heading_pattern)
@@ -296,6 +318,8 @@ def chunk_text_structured(
     count_tokens: TokenCounter,
     limit: int = DEFAULT_LIMIT,
     prefix: PrefixFn | None = None,
+    doc_prefix: bool = True,
+    heading_prefix: bool = True,
 ) -> ChunkResult:
     """切塊器 B（S1）：在每個強制斷點切開，各段依行裝箱（README 2.3–2.5）。
 
@@ -303,6 +327,9 @@ def chunk_text_structured(
     - `prefix` 是文件層的前綴（與切塊器 A 相同）。接續的塊在它後面再加上斷點那一行的原文。
     - 第一個斷點之前的一段沒有 `section`，照 2.1 裝箱。
     - `index` 依原文順序從 0 起算；`part`／`parts` 是這一塊在所屬段的第幾塊、共幾塊。
+    - 消融選項（v3 README 8.1、8.2）：`doc_prefix=False` 時 `text` 不含文件層的前綴，
+      `heading_prefix=False` 時接續塊的 `text` 不含標題行。範圍一律照 S1（兩種前綴都算進上限）
+      決定，`tokens` 用拿掉之後的文字重算。
     """
     starts = [b.start for b in breaks]
     if starts != sorted(set(starts)):
@@ -325,9 +352,13 @@ def chunk_text_structured(
     over_limit = 0
     for lo, hi, owner in bounds:
         seg_prefix = prefix
+        out_prefix = prefix if doc_prefix else None
         if owner is not None:
             first = _strip(text, lo, hi)[0]
             seg_prefix = _continuation_prefix(prefix, owner.line, first)
+            out_prefix = _continuation_prefix(
+                out_prefix, owner.line if heading_prefix else None, first
+            )
         spans, over = pack(
             text,
             limit=limit,
@@ -337,6 +368,8 @@ def chunk_text_structured(
             end=hi,
         )
         over_limit += over
+        if not (doc_prefix and heading_prefix):
+            spans = [_retext(text, s, out_prefix, count_tokens) for s in spans]
         section = None if owner is None else Section(owner.start, owner.label)
         for part, s in enumerate(spans, start=1):
             chunks.append(
@@ -356,19 +389,32 @@ def chunk_text_structured(
 
 
 def _continuation_prefix(
-    doc_prefix: PrefixFn | None, line: str, first: int
+    doc_prefix: PrefixFn | None, line: str | None, first: int
 ) -> PrefixFn:
-    """段內的前綴：文件層的前綴在前；範圍不是從這一段的第一個字開始的塊（接續的塊）再加標題行。"""
+    """段內的前綴：文件層的前綴在前；範圍不是從這一段的第一個字開始的塊（接續的塊）再加標題行。
+
+    `line` 是 None 時不加標題行（消融選項「不重複標題行」）。
+    """
 
     def prefix(start: int) -> str | None:
         parts = []
         if doc_prefix is not None and (pre := doc_prefix(start)) is not None:
             parts.append(pre)
-        if start > first:
+        if line is not None and start > first:
             parts.append(line)
         return "\n".join(parts) if parts else None
 
     return prefix
+
+
+def _retext(
+    text: str, span: Span, prefix: PrefixFn | None, count_tokens: TokenCounter
+) -> Span:
+    """範圍不動，`text` 改用 `prefix` 重組（與 `pack` 的 render 相同的組法），token 數重算。"""
+    body = text[span.start : span.end]
+    pre = prefix(span.start) if prefix is not None else None
+    prompt = body if pre is None else f"{pre}\n{body}"
+    return Span(span.start, span.end, count_tokens(prompt), prompt)
 
 
 def chunk_document_structured(
@@ -377,18 +423,34 @@ def chunk_document_structured(
     count_tokens: TokenCounter,
     heading_pattern: str | None,
     limit: int = DEFAULT_LIMIT,
+    doc_prefix: bool = True,
+    heading_prefix: bool = True,
+    merge_sections: Collection[str] = (),
 ) -> ChunkResult:
     """切塊器 B（S1）切一份文件：強制斷點、文件層的前綴與標題行前綴（README 2.3–2.5）。
 
     `heading_pattern` 是語料設定的標題樣式（`Corpus.heading_pattern`），只用在沒有 `sections` 的文件。
+
+    消融選項（v3 README 第 8 節），預設都關閉（就是 S1），一次只能開一個，同時開兩個以上是 ValueError：
+
+    - `doc_prefix=False`：不加前綴（8.1）。
+    - `heading_prefix=False`：不重複標題行（8.2）。
+    - `merge_sections` 非空：合併名單裡的 datasheet 段落（8.3），名單用 `Corpus.merge_sections`。
     """
+    if isinstance(merge_sections, str):
+        raise TypeError("merge_sections 要是段落名稱的集合，不是單一字串")
+    enabled = (not doc_prefix) + (not heading_prefix) + bool(merge_sections)
+    if enabled > 1:
+        raise ValueError("切塊器 B 的消融選項一次只能開一個")
     return chunk_text_structured(
         layer.doc,
         layer.text,
-        breaks=document_breaks(layer, heading_pattern),
+        breaks=document_breaks(layer, heading_pattern, merge_sections=merge_sections),
         count_tokens=count_tokens,
         limit=limit,
         prefix=document_prefix(layer),
+        doc_prefix=doc_prefix,
+        heading_prefix=heading_prefix,
     )
 
 
