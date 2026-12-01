@@ -1,0 +1,18 @@
+{
+  "note": "dev 預演用：六組在 dev 上已有的回答檔。G1 只有評測集 0.2.0 的 19 題，所以預演只用六組都有的題目。單價是美元／百萬 token，沿用各實驗紀錄當時的數字。",
+  "groups": [
+    {"code": "G1", "label": "Opus 5.5 閉卷", "answers": "data/answers/v0-closed-book_w40k-0.2.0_dev_3a1c3ef20fcc.json", "retrieval": "none", "input_price": 4, "output_price": 20},
+    {"code": "G2", "label": "Sonnet 5.5 閉卷", "answers": "data/answers/v0-closed-book_w40k-0.3.0_dev_089307818ab0.json", "retrieval": "none", "input_price": 2, "output_price": 10},
+    {"code": "G3", "label": "本機 v0（qwen3:8b 閉卷）", "answers": "../rules-lawyer-bot/data/answers/v0-closed-book_w40k-0.3.0_dev_6f4abfe28362.json", "retrieval": "none", "input_price": 0, "output_price": 0},
+    {"code": "G4", "label": "本機 v3（qwen3:8b 加 C8）", "answers": "../rules-lawyer-bot/data/answers/top-k_w40k-0.3.0_dev_f7b73cc1341e.json", "retrieval": "fixed", "input_price": 0, "output_price": 0},
+    {"code": "G5", "label": "Sonnet 5.5 加檢索（C8）", "answers": "data/answers/top-k_w40k-0.3.0_dev_62575e9dc467.json", "retrieval": "fixed", "input_price": 2, "output_price": 10},
+    {"code": "G6", "label": "Sonnet 5.5 agent 自行檢索", "answers": "data/answers/agent_w40k-0.3.0_dev_657ea50a9b45.json", "retrieval": "agent", "input_price": 2, "output_price": 10}
+  ],
+  "comparisons": [
+    {"a": "G4", "b": "G1", "label": "主要 1：本機 v3 對 Opus 閉卷", "main": true},
+    {"a": "G5", "b": "G1", "label": "主要 2：Sonnet 加檢索對 Opus 閉卷", "main": true},
+    {"a": "G5", "b": "G2", "label": "拆解：Sonnet 加檢索對 Sonnet 閉卷", "main": false},
+    {"a": "G6", "b": "G5", "label": "描述：agent 對固定一次檢索", "main": false},
+    {"a": "G4", "b": "G3", "label": "描述：本機 v3 對本機 v0", "main": false}
+  ]
+}
