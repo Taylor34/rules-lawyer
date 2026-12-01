@@ -8,6 +8,7 @@
 - 回答檔：`data/answers/v0-closed-book_w40k-0.2.0_dev_6f4abfe28362.json`（設定雜湊 `6f4abfe28362`，不進版控）。
 - 評分：Taylor 人工評分（2026-11-23），逐題紀錄見 [scores.md](scores.md)。失敗原因的描述由 Claude Code（claude-fable-5-2）讀回答後整理，標籤以 Taylor 的評分為準。
 - 本檔不引用回答原文，只描述內容。
+- 2026-12-01 補記：T43 的評分者校準裡，Taylor 裁決 w40k-017 在從嚴的標準下改判答錯，原因見[校準紀錄](../2026-12-01-judge-calibration/README.md)第 8 節。本檔的數字與標籤是 2026-11-23 的原始評分，沒有修改。
 
 ## 1. 結果
 
