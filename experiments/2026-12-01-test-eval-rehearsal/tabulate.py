@@ -283,7 +283,13 @@ def main() -> None:
             ["# 人工抽查表（不含組別與 agent 的判斷）\n"],
             ["# agent 的判斷（評完才對照）\n"],
         )
-        for item_id in sorted(reasons):
+        question_of = {k["item_id"]: k["question_id"] for k in key["items"]}
+        previous = None
+        # 同一題的回答排在一起，人看的時候參考答案只要讀一次；仍然不寫組別
+        for item_id in sorted(reasons, key=lambda i: (question_of[i], i)):
+            if question_of[item_id] != previous:
+                previous = question_of[item_id]
+                sheet.append(f"---\n\n# 題目 {previous}\n")
             item = content[item_id]
             sheet.append(
                 f"## {item_id}（{item['type']}）\n\n**題目**：{item['question']}\n\n**回答**：\n\n{item['answer']}\n\n**參考答案**：{item['reference_answer']}\n"
