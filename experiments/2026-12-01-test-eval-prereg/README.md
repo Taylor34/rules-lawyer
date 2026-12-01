@@ -4,7 +4,7 @@
 - 狀態：**事前定案，test 還沒有執行。** 這份文件在執行 test 之前 commit；執行之後不再修改，只在結果的紀錄裡寫明有沒有偏離。
 - 用途：把組別、指令、評分規則與要報的數字先寫死。test 只能跑一次，看過結果才決定怎麼算，結論就不可信。
 - 來源：2026-11-30 的草稿（`temp/t43/草稿.md`），加上 2026-12-01 的決定（[ADR-0004](../../docs/adr/0004-v3-retrieval-pipeline.md)、[評分者校準](../2026-12-01-judge-calibration/README.md)第 11 節）。
-- 標「待確認」的項目是 Claude Code 的提議，Taylor 還沒有決定；**這些項目定案之前不執行 test**（第 9 節）。
+- 第 9 節原本列為「待確認」的 7 項，Taylor 於 2026-12-01 全部照提議定案。
 - 本檔不含題目、回答與語料原文。
 
 ## 1. 現況
@@ -53,9 +53,9 @@
 ## 3. 順序
 
 1. 這份文件與預演紀錄合併進 develop（日期早於 test 的執行）。
-2. 第 9 節的待確認事項由 Taylor 定案，補記在結果的紀錄開頭。
+2. 第 9 節的事項由 Taylor 定案（2026-12-01 完成）。
 3. 執行前檢查（第 4 節）。
-4. test 執行：第 4 節的指令各跑一次，記下指令、時間、評測集版本與 sha256、輸出檔與設定雜湊。
+4. test 執行：由 Taylor 啟動 `run_test.sh`（第 4 節）。它先做執行前檢查與雲端閉卷指令的確認，再把第 4 節的指令各跑一次，指令、時間與輸出檔記在 `data/runs/test/run.log`。
 5. 產生盲測材料 → agent 評分 → 製表 → 人抽查與裁決（第 5、6 節）。
 6. 寫 `experiments/<執行日期>-test-eval/README.md`（任務卡 AC2 到 AC6）。
 
@@ -67,16 +67,16 @@
 - `data/runs/test/` 不存在；`data/answers/` 裡沒有檔名含 `_test_` 的檔案。
 - pgvector 在執行、四張索引表在；GPU 可用（bge-m3 與 reranker 各約 1.1GB，qwen3:8b 約 5GB）；Ollama 的 `qwen3:8b` 可用。
 - 會花錢的指令由 Taylor 明確要求才執行；key 只放在那一個指令前面（repo 根目錄 `CLAUDE.md`「雲端 API」）。Console 的支出上限已設定。
-- 模型的單價重新查證，日期與來源寫進結果的紀錄。
+- 模型的單價已於 2026-12-01 重新查證（官方定價頁 `https://platform.claude.com/docs/en/about-claude/pricing`）：Opus 5.5 是 4／20、Sonnet 5.5 是 2／10 美元／百萬 token，和 2026-11-24 查證的相同。
 
 共用：`C8='{"chunker": "s1", "upstream": "hybrid", "lexical": "bm25", "rrf_k": 60, "depth": 100, "candidates": 100, "version_filter": true}'`，`C7='{"chunker": "s1", "upstream": "dense", "candidates": 100, "version_filter": true}'`。
 
 ```sh
 # G1 Opus 5.5 閉卷（花錢）
-uv run python -m eval.harness e2e eval/dataset/w40k.toml --split test --adapter anthropic --model claude-opus-5-5 --input-price <查證後的單價> --output-price <查證後的單價>
+uv run python -m eval.harness e2e eval/dataset/w40k.toml --split test --adapter anthropic --model claude-opus-5-5 --input-price 4 --output-price 20
 
 # G2 Sonnet 5.5 閉卷（花錢）
-uv run python -m eval.harness e2e eval/dataset/w40k.toml --split test --adapter anthropic --model claude-sonnet-5-5 --input-price <單價> --output-price <單價>
+uv run python -m eval.harness e2e eval/dataset/w40k.toml --split test --adapter anthropic --model claude-sonnet-5-5 --input-price 2 --output-price 10
 
 # G3 本機 v0
 uv run python -m eval.harness e2e eval/dataset/w40k.toml --split test --adapter ollama --input-price 0 --output-price 0
@@ -85,7 +85,7 @@ uv run python -m eval.harness e2e eval/dataset/w40k.toml --split test --adapter 
 uv run --group model python -m eval.harness e2e eval/dataset/w40k.toml --split test --adapter ollama --retriever scripts.experiment_retrievers:rerank --retriever-params "$C8" --top-k 5 --text-layers scripts.text_layers:provider --input-price 0 --output-price 0
 
 # G5 Sonnet 5.5 加檢索（花錢）
-uv run --group model python -m eval.harness e2e eval/dataset/w40k.toml --split test --adapter anthropic --model claude-sonnet-5-5 --retriever scripts.experiment_retrievers:rerank --retriever-params "$C8" --top-k 5 --text-layers scripts.text_layers:provider --input-price <單價> --output-price <單價>
+uv run --group model python -m eval.harness e2e eval/dataset/w40k.toml --split test --adapter anthropic --model claude-sonnet-5-5 --retriever scripts.experiment_retrievers:rerank --retriever-params "$C8" --top-k 5 --text-layers scripts.text_layers:provider --input-price 2 --output-price 10
 
 # G6 Sonnet 5.5 agent（花錢）
 uv run --group model python -m eval.harness agent eval/dataset/w40k.toml --split test --adapter anthropic --model claude-sonnet-5-5 --max-tool-calls 5 --retriever scripts.experiment_retrievers:rerank --retriever-params "$C8" --top-k 5 --text-layers scripts.text_layers:provider
@@ -98,8 +98,9 @@ uv run --group model python -m eval.harness score eval/dataset/w40k.toml --split
 uv run python -m eval.harness compare data/runs/test/c7-dense-rr-vf.json data/runs/test/c8-hybrid-rr-vf.json --token-budget 1024
 ```
 
+- 實際執行用同目錄的 `run_test.sh`：指令和上面相同，另外用 `--out`、`--report` 把輸出固定寫到 `data/runs/test/`，並在每一組跑完後檢查題數與失敗的題目。`bash experiments/2026-12-01-test-eval-prereg/run_test.sh --dry-run` 只列出會做的事，不執行、不花錢。
 - G3 到 G6 的指令和 dev 上跑過的相同，只多了 `--split test`。
-- **G1、G2 的閉卷 `e2e` 配雲端 adapter 沒有實跑過**：閉卷的 `e2e` 在 dev 上只用本機模型跑過（T41），雲端模型的閉卷是用 `answer` 跑的（T37、T40）。要不要先在 dev 上花錢確認一次，見第 9 節。
+- **G1、G2 的閉卷 `e2e` 配雲端 adapter 沒有實跑過**：閉卷的 `e2e` 在 dev 上只用本機模型跑過（T41），雲端模型的閉卷是用 `answer` 跑的（T37、T40）。依第 9 節第 4 項，`run_test.sh` 在碰 test 之前先用 Sonnet 5.5 跑一次示範評測集（`tests/eval_harness/fixtures/example.toml`，假資料，dev 4 題，約 0.04 美元），失敗就停、不執行 test。只確認 Sonnet：Opus 走的是同一段程式，只差模型名稱，而那個名稱在 T37 用過；兩個都跑會超過原本說的 0.1 美元。同樣形狀的指令已經用不花錢的假生成器跑過一次。
 - 這些指令裡的選項名稱已用各子指令的 `--help` 核對過（2026-12-01），都存在；指令本身沒有對 test 執行過。
 
 預估花費（依 dev 實測的每題成本乘 16 題；單價是 2026-11-24 查證的 Opus 4／20、Sonnet 2／10 美元／百萬 token）：
@@ -140,7 +141,7 @@ Taylor 於 2026-12-01 決定的範圍：
 
 1. agent 標「不確定」的回答，全部看。
 2. 兩組主要比較裡勝負不同的題目，兩邊的回答全部看。
-3. 每一組另外隨機抽幾筆（固定亂數種子）。**每組抽 3 筆是提議，待確認。**
+3. 每一組另外隨機抽 3 筆（固定亂數種子）。
 
 做法：
 
@@ -154,7 +155,9 @@ Taylor 於 2026-12-01 決定的範圍：
 |---|---|
 | `experiments/2026-12-01-test-eval-rehearsal/make_packet.py` | 產生盲測材料與對照表 |
 | `experiments/2026-12-01-test-eval-rehearsal/tabulate.py` | 答對題數、配對比較、延遲與成本、2×2 表、失敗分類、人抽查的清單 |
-| `experiments/2026-12-01-test-eval-rehearsal/groups.dev.json` | dev 預演的組別設定；test 執行時另寫一份 `groups.test.json`，路徑換成 test 的輸出檔 |
+| `experiments/2026-12-01-test-eval-rehearsal/groups.dev.json` | dev 預演的組別設定 |
+| `experiments/2026-12-01-test-eval-prereg/groups.test.json` | test 的組別設定，路徑是 `run_test.sh` 寫出的輸出檔 |
+| `experiments/2026-12-01-test-eval-prereg/run_test.sh` | test 的執行：執行前檢查、雲端閉卷指令的確認、十組的指令、失敗時的處理 |
 
 這三個檔案在 dev 預演時用過一次。預演之後改了一處：`make_packet.py` 的分份方式從「全部回答打亂後平均分」改成「同一題的回答分在同一份」；改完只確認過材料產生正確，沒有再請評分者重評一次。之後到 test 執行之前如果還有修改，要在結果的紀錄寫明改了什麼。
 
@@ -163,9 +166,9 @@ Taylor 於 2026-12-01 決定的範圍：
 - `experiments/<執行日期>-test-eval/README.md`：test 只執行一次的聲明與指令、評測集版本與 sha256（AC2）；6 組的答對題數（AC3）；三項比較的數字（AC4）；2×2 表與失敗分類（AC5）；人抽查的題數、改判的題數與題號（AC6）；R1 到 R4 的檢索指標與 C7 對 C8。
 - 回答檔、材料、評分與抽查表放 `data/` 或 `temp/t43/`，不進版控；實驗紀錄只寫位置、題號與數字。
 
-## 9. 待確認（Taylor 決定，定案前不執行 test）
+## 9. 定案的事項（Taylor，2026-12-01，全部照 Claude Code 的提議）
 
-| # | 事項 | Claude Code 的提議 |
+| # | 事項 | 決定 |
 |---|---|---|
 | 1 | 每組隨機抽查幾筆 | 3 筆（6 組共 18 筆，加上不確定與勝負不同的） |
 | 2 | 執行時有題目失敗（API 錯誤、逾時）怎麼辦 | 只重跑失敗的那一組一次，在紀錄寫明；回答內容不滿意不算失敗，不得重跑。重跑仍失敗的題目記成「作答失敗」，算沒答對 |
