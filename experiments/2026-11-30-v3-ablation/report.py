@@ -264,13 +264,34 @@ def gpu_info() -> str:
 
 
 def main() -> None:
+    global RUNS, S1_INDEX_REPORT
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument(
         "--rerun",
         type=Path,
         help="R0 重跑的輸出（AC2 的 temp/t39a/s1-bm25.json），和存檔逐位元組比對",
     )
+    parser.add_argument(
+        "--runs",
+        type=Path,
+        default=RUNS,
+        help="score、compare 輸出與追蹤紀錄的目錄（預設 data/runs/v3；換評測集版本重跑時指到新的目錄）",
+    )
+    parser.add_argument(
+        "--index-dir",
+        type=Path,
+        help="A1、A2、A3 建索引統計的目錄（預設 <runs>/index；重跑沒有重建索引時指回原本的目錄）",
+    )
+    parser.add_argument(
+        "--s1-index-report",
+        type=Path,
+        default=S1_INDEX_REPORT,
+        help="S1 建索引統計的檔案（預設 data/runs/v1v2/index/chunks_s1_256.json）",
+    )
     args = parser.parse_args()
+    RUNS = args.runs
+    S1_INDEX_REPORT = args.s1_index_report
+    index_dir = args.index_dir or RUNS / "index"
 
     dataset = load_dataset(DATASET)
     questions = [q for q in dataset.select(split="dev") if q.evidence]
@@ -353,7 +374,7 @@ def main() -> None:
     chunk_sets = {c: er.chunk_set(c, 256) for c in CHUNKERS}
     index_reports = {"s1": load_json(S1_INDEX_REPORT)}
     for c in CHUNKERS[1:]:
-        index_reports[c] = load_json(RUNS / "index" / f"chunks_{c}_256.json")
+        index_reports[c] = load_json(index_dir / f"chunks_{c}_256.json")
     w(
         "| chunk 集合 | 用在 | chunk 數 | 平均 | 中位數 | p90 | 最大 | 超過上限 | embedding 被截斷 | chunk 集合的雜湊 | pgvector 表 |"
     )
@@ -527,7 +548,7 @@ def main() -> None:
             f"{fmt_ids(ids['losses'])} | {fmt_ids(ids['ties_both_hit'])} | {fmt_ids(ids['ties_both_miss'])} |"
         )
     w("")
-    w("比較檔在 `data/runs/v3/compare/<A 的檔名>_vs_<B 的檔名>.json`。\n")
+    w(f"比較檔在 `{RUNS}/compare/<A 的檔名>_vs_<B 的檔名>.json`。\n")
 
     # ================================================================ 8. 段落層級
     w("## 8. 段落層級與題目分組（T32 第 7 節第 3、4 項）\n")
@@ -835,9 +856,7 @@ def main() -> None:
             f"| {statistics.mean(secs):.3f} | {statistics.median(secs):.3f} | {max(secs):.3f} | {statistics.median(ups):.3f} |"
         )
     w("")
-    w(
-        "追蹤紀錄在 `data/runs/v3/trace/<檔名>.jsonl`（每次查詢一行，查詢只記 sha256）。\n"
-    )
+    w(f"追蹤紀錄在 `{RUNS}/trace/<檔名>.jsonl`（每次查詢一行，查詢只記 sha256）。\n")
 
     # ================================================================ 15. 實作檢查
     w("## 15. 實作檢查（T32 第 7 節的四項）\n")

@@ -41,3 +41,4 @@
 | [0001](0001-eval-dataset-format.md) | 評測集格式（文字層、位置、split、類型配額、統計方式） | 已採納 |
 | [0002](0002-retrieval-method.md) | v1／v2 的檢索方法：BM25、bge-m3 sparse、bge-m3 dense | 已採納 |
 | [0003](0003-chunking-strategy.md) | 切塊策略：結構切塊（S1）對依行裝箱（F2） | 已採納 |
+| [0004](0004-v3-retrieval-pipeline.md) | v3 的檢索設定：hybrid、rerank、版本過濾的消融 | 已採納 |

@@ -8,12 +8,14 @@
 #
 # 也可以在 score 後面接設定代號只跑那幾個，例如 `run.sh score C8 R0`。
 # 輸出都在 data/runs/v3/（不進版控）。設定、參數與代號的意思見同目錄的 README.md。
+# 換評測集版本重跑時，用環境變數 OUT 指定另一個輸出目錄（例如 OUT=data/runs/v3-1.0.0），
+# 不要蓋掉原本的輸出；DATASET 也可以用環境變數換。兩者沒給時和原本相同。
 # 前提：文字層在 data/w40k/text、pgvector 在執行且 .env 有連線設定、
 # chunks_s1_256 已有 edition 欄位（scripts/build_vector_index.py --chunker s1 --set-editions）。
 set -euo pipefail
 
-DATASET=eval/dataset/w40k.toml
-OUT=data/runs/v3
+DATASET=${DATASET:-eval/dataset/w40k.toml}
+OUT=${OUT:-data/runs/v3}
 R=scripts.experiment_retrievers
 
 # 代號 → 輸出檔名（不含 .json）、進入點、--retriever-params
