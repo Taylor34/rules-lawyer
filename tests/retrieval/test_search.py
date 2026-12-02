@@ -295,6 +295,17 @@ def test_search_rejects_bad_k(chunks, k):
         _searcher(chunks).search(QUERY, k)
 
 
+def test_max_k_is_min_of_settings_and_tool_limit(chunks):
+    # 設定的筆數比 search_rules 宣告的上限（100）大時，k 的上限以工具為準
+    large = _searcher(chunks, depth=200, fused=200, candidates=200)
+    assert large.max_k == 100
+    with pytest.raises(ValueError, match="k 要是 1 到 100 的整數"):
+        large.search(QUERY, 101)
+    # 設定比較小時照設定
+    small = _searcher(chunks, fused=40, candidates=20)
+    assert small.max_k == 20
+
+
 @pytest.mark.parametrize("query", ["", "   ", None])
 def test_search_rejects_empty_query(chunks, query):
     with pytest.raises(ValueError, match="query"):

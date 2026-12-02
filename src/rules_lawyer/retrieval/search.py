@@ -27,6 +27,7 @@
 
 from __future__ import annotations
 
+import importlib
 import json
 import os
 import threading
@@ -95,6 +96,17 @@ class SearchSettings:
     def table(self) -> str:
         """pgvector 的索引表名稱，和 `scripts/experiment_retrievers.table_name` 相同。"""
         return f"chunks_{self.chunker}_{self.limit}"
+
+
+def tool_max_k() -> int:
+    """`search_rules` 宣告的 k 上限（一次最多回傳幾筆）。
+
+    上限只定義在工具那一邊；第一次需要時才讀，import 這個模組時不必先載入 MCP SDK。
+    """
+    server = importlib.import_module(
+        f"{__package__.rpartition('.')[0]}.mcp_server.server"
+    )
+    return int(server.MAX_K)
 
 
 class RuleSearcher:
@@ -212,7 +224,8 @@ def build_searcher(
         chunks,
         edition_of,
         edition=edition,
-        max_k=min(settings.fused, settings.candidates),
+        # 設定的筆數再大，也不超過 search_rules 宣告的上限
+        max_k=min(settings.fused, settings.candidates, tool_max_k()),
     )
 
 
