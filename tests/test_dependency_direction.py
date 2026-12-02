@@ -10,9 +10,23 @@
 - from rules_lawyer.mcp_server import x
 - from rules_lawyer import mcp_server
 - 相對 import：from ..mcp_server import x、from .. import mcp_server
-- 參數為字串常值的 importlib.import_module(...)、__import__(...)
+- 參數為字串常值的 importlib.import_module(...)、__import__(...)：照模組名稱判斷，
+  不是 mcp_server 就不算違規
 
-抓不到的寫法：模組名稱在執行期才組出來的動態 import（例如變數、字串相加）。
+參數不是字串常值的 importlib.import_module(...) 與 __import__(...) 一律算違規，
+不論實際會載入哪個模組：模組名稱在執行期才組出來（f-string、變數、字串相加、
+函式參數），靜態掃描無法判斷它會不會指向 mcp_server。辨認的呼叫寫法：
+import_module(...)、任何 X.import_module(...)、__import__(...)、任何 X.__import__(...)
+（例如 builtins.__import__）。模組名稱用位置參數或 name= 關鍵字參數傳入都算。
+
+加嚴後仍然抓不到的寫法：
+
+- 先把函式換名字再呼叫：from importlib import import_module as load、
+  loader = importlib.import_module、getattr(importlib, "import_module")
+- 不經 import_module、__import__ 的載入方式：importlib.util 的 spec_from_file_location、
+  find_spec 加 exec_module、runpy、pkgutil、exec 或 eval 執行含 import 的字串
+- 直接讀 sys.modules["rules_lawyer.mcp_server"]（前提是別處已經載入過）
+- 間接依賴：retrieval、ingest import 了掃描範圍外的模組，再由那個模組 import mcp_server
 
 測試用的違規程式碼都是在暫存目錄裡寫的假資料。
 """
@@ -76,25 +90,56 @@ def _imported_names(tree: ast.AST, module: str, is_package: bool):
                 if alias.name != "*":
                     yield node.lineno, f"{source}.{alias.name}"
         elif isinstance(node, ast.Call) and _is_import_call(node.func):
-            if node.args and isinstance(node.args[0], ast.Constant):
-                if isinstance(node.args[0].value, str):
-                    yield node.lineno, node.args[0].value
+            name = _string_constant(_module_argument(node))
+            if name is not None:
+                yield node.lineno, name
+
+
+def _dynamic_imports(tree: ast.AST):
+    """逐一產生 (行號, 呼叫的原始碼)：參數不是字串常值的 import_module、__import__。"""
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Call) and _is_import_call(node.func):
+            if _string_constant(_module_argument(node)) is None:
+                yield node.lineno, ast.unparse(node)
+
+
+IMPORT_FUNCTIONS = {"__import__", "import_module"}
 
 
 def _is_import_call(func: ast.expr) -> bool:
     if isinstance(func, ast.Name):
-        return func.id in {"__import__", "import_module"}
+        return func.id in IMPORT_FUNCTIONS
     if isinstance(func, ast.Attribute):
-        return func.attr == "import_module"
+        return func.attr in IMPORT_FUNCTIONS
     return False
+
+
+def _module_argument(call: ast.Call) -> ast.expr | None:
+    """取出模組名稱的參數：第一個位置參數，或 name= 關鍵字參數；都沒有時回傳 None。"""
+    if call.args:
+        return call.args[0]
+    for keyword in call.keywords:
+        if keyword.arg == "name":
+            return keyword.value
+    return None
+
+
+def _string_constant(node: ast.expr | None) -> str | None:
+    if isinstance(node, ast.Constant) and isinstance(node.value, str):
+        return node.value
+    return None
 
 
 def find_violations(
     package_dir: Path, subpackages: tuple[str, ...], forbidden: str
 ) -> list[str]:
-    """回傳違規清單，每筆格式為「相對路徑:行號: 被 import 的模組」。
+    """回傳違規清單，每筆格式為「相對路徑:行號: 說明」。
 
-    同一行只報一筆：取最先命中的名稱（from X import y 時是 X，X 不違規才是 X.y）。
+    說明是被 import 的模組名稱；參數不是字串常值的動態 import 則是
+    「動態 import（參數不是字串常值）: 呼叫的原始碼」。
+
+    同一行只報一筆：取最先命中的名稱（from X import y 時是 X，X 不違規才是 X.y），
+    名稱都不違規時才報同一行的動態 import。
     """
     violations: dict[tuple[str, int], str] = {}
     for sub in subpackages:
@@ -107,6 +152,10 @@ def find_violations(
             for lineno, name in _imported_names(tree, module, is_package):
                 if _is_forbidden(name, forbidden):
                     violations.setdefault((rel, lineno), name)
+            for lineno, call in _dynamic_imports(tree):
+                violations.setdefault(
+                    (rel, lineno), f"動態 import（參數不是字串常值）: {call}"
+                )
     return [
         f"{rel}:{lineno}: {name}" for (rel, lineno), name in sorted(violations.items())
     ]
@@ -117,7 +166,8 @@ def assert_no_forbidden_imports(
 ) -> None:
     violations = find_violations(package_dir, subpackages, forbidden)
     assert not violations, (
-        f"{', '.join(subpackages)} 不得 import {forbidden}（見 CLAUDE.md「依賴方向」）：\n"
+        f"{', '.join(subpackages)} 不得 import {forbidden}，"
+        "也不得使用參數不是字串常值的動態 import（見 CLAUDE.md「依賴方向」）：\n"
         + "\n".join(violations)
     )
 
@@ -177,6 +227,51 @@ def test_violation_fails(tmp_path: Path, rel: str, source: str) -> None:
         assert_no_forbidden_imports(package_dir, SCANNED_SUBPACKAGES, FORBIDDEN_MODULE)
 
 
+@pytest.mark.parametrize(
+    ("rel", "source"),
+    [
+        # f-string 組出的模組名稱
+        (
+            "retrieval/bad.py",
+            "import importlib\n\ndef load(name):\n"
+            "    return importlib.import_module(f'rules_lawyer.{name}.server')\n",
+        ),
+        # 變數與字串相加：即使結果是無害的模組也算違規，靜態掃描判斷不了
+        ("ingest/bad.py", "NAME = 'rules_' + 'lawyer'\nmodule = __import__(NAME)\n"),
+        (
+            "retrieval/bad.py",
+            "import importlib\nimportlib.import_module('json' + '')\n",
+        ),
+        # 從 importlib 直接拿出 import_module 再呼叫
+        (
+            "retrieval/bad.py",
+            "from importlib import import_module\nimport_module(MODULE)\n",
+        ),
+        # name= 關鍵字參數
+        ("retrieval/bad.py", "import importlib\nimportlib.import_module(name=NAME)\n"),
+        # builtins.__import__
+        ("ingest/bad.py", "import builtins\nbuiltins.__import__(NAME)\n"),
+        # 子套件裡的檔案也要掃到
+        ("retrieval/sub/bad.py", "__import__(NAME)\n"),
+    ],
+)
+def test_dynamic_import_fails(tmp_path: Path, rel: str, source: str) -> None:
+    package_dir = _make_package(tmp_path, {rel: source})
+    with pytest.raises(AssertionError, match="動態 import"):
+        assert_no_forbidden_imports(package_dir, SCANNED_SUBPACKAGES, FORBIDDEN_MODULE)
+
+
+def test_dynamic_import_reports_file_line_and_call(tmp_path: Path) -> None:
+    package_dir = _make_package(
+        tmp_path,
+        {"ingest/bad.py": "import importlib\n\nimportlib.import_module(f'x.{y}')\n"},
+    )
+    assert find_violations(package_dir, SCANNED_SUBPACKAGES, FORBIDDEN_MODULE) == [
+        "rules_lawyer/ingest/bad.py:3: "
+        "動態 import（參數不是字串常值）: importlib.import_module(f'x.{y}')",
+    ]
+
+
 def test_violation_reports_file_and_line(tmp_path: Path) -> None:
     package_dir = _make_package(
         tmp_path, {"retrieval/bad.py": '"""假模組。"""\n\nfrom .. import mcp_server\n'}
@@ -203,6 +298,17 @@ def test_violation_reports_file_and_line(tmp_path: Path) -> None:
         (
             "ingest/ok.py",
             "# rules_lawyer.mcp_server\nNAME = 'rules_lawyer.mcp_server'\n",
+        ),
+        # 參數是字串常值的動態 import 照模組名稱判斷，不是 mcp_server 就不算違規
+        (
+            "retrieval/ok.py",
+            "import importlib\njson = importlib.import_module('json')\n",
+        ),
+        ("retrieval/ok.py", "import importlib\nimportlib.import_module(name='json')\n"),
+        ("ingest/ok.py", "os = __import__('os')\n"),
+        (
+            "ingest/ok.py",
+            "import importlib\nimportlib.import_module('rules_lawyer.retrieval.bm25')\n",
         ),
     ],
 )
