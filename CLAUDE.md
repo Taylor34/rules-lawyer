@@ -104,7 +104,7 @@ workspace「Personal」底下有三個使用中的專案，另有一個已停用
 
 | 專案 | GID | 用途 | 區段 |
 |---|---|---|---|
-| rules-lawyer | `1220196655459846` | 產品開發任務：依 `docs/plan.md` 拆出的 T00–T45 與 milestone C1–C5。分支名稱與 `Asana-Task` trailer 裡的 GID 都是這個專案的任務。`scripts/` 的 Asana 腳本預設也操作這個專案。 | To Do／Doing／Verification／Done／IceBox |
+| rules-lawyer | `1220196655459846` | 產品開發任務：依 `docs/plan.md` 拆出的 T00–T45 與 milestone check C1–C5（只做了 C1，C2–C5 沒有做，見 `docs/plan.md` 4.2）。分支名稱與 `Asana-Task` trailer 裡的 GID 都是這個專案的任務。`scripts/` 的 Asana 腳本預設也操作這個專案。 | To Do／Doing／Verification／Done／IceBox |
 | pipeline 觀察 | `1220833981156592` | 記錄 asana-task-pipeline 本身的問題（環境、pipeline 設定、plugin 行為），一個現象開一張任務。和產品任務分開記，才不會把「產品任務失敗」和「pipeline 有問題」混為一談。 | 觀察中／修正中／已解決 |
 | 測試用專案 | `1220196655459852` | 專門用來測試工具或 Asana 工作流，例如 asana-tools plugin 新版本的行為（`[ac-test]`、`[閘門實測]` 等）。裡面放的是與產品無關的練習任務。 | To Do／Doing／Verification／Done／IceBox |
 

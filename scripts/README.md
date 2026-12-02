@@ -175,6 +175,7 @@ python3 -I scripts/asana_create_tasks.py --gids-out data/asana_task_gids.json
 - 讀取：目前 token 身分、專案、指派對象、專案的區段、workspace 的 tag、專案內的任務清單。
 - 寫入（僅在缺少時，dry-run 不寫）：
   - 專案內的任務：新增（含說明、到期日、tag、區段、指派；milestone 任務類型為 milestone）。
+    - 2026-12-02 註：Asana 免費方案不能建 milestone。C1–C5 還在專案內時重跑會略過它們；不在的話，建立 milestone 那一步會失敗。C2–C5 已決定不做（`docs/plan.md` 4.2），要重跑請先把 C 開頭的任務資料拿掉，或把 `kind` 改成 `decision`。
   - 新建任務的 dependency：新增。
 - 不會建立區段或 tag（缺少時報錯，請用 `asana_setup.py`），不會修改或刪除任何既有物件。
 
