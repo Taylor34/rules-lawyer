@@ -38,16 +38,16 @@ SPANS = {
     "E": (40, 50),
 }
 
-# T33 例子 1
+# T33 例子 1（兩路權重相等，各佔 1/2）
 EXAMPLE1_BM25 = ["A", "B", "C", "D"]
 EXAMPLE1_VECTOR = ["C", "A", "E", "B"]
 EXAMPLE1_ORDER = ["A", "C", "B", "E", "D"]
 EXAMPLE1_SCORES = {
-    "A": Fraction(123, 3782),
-    "C": Fraction(124, 3843),
-    "B": Fraction(63, 1984),
-    "E": Fraction(1, 63),
-    "D": Fraction(1, 64),
+    "A": Fraction(123, 7564),
+    "C": Fraction(62, 3843),
+    "B": Fraction(63, 3968),
+    "E": Fraction(1, 126),
+    "D": Fraction(1, 128),
 }
 
 # T33 例子 2（同分）：A 與 B 同分、C 與 D 同分，以向量那一路優先
@@ -55,10 +55,10 @@ EXAMPLE2_BM25 = ["A", "B", "C"]
 EXAMPLE2_VECTOR = ["B", "A", "D"]
 EXAMPLE2_ORDER = ["B", "A", "D", "C"]
 EXAMPLE2_SCORES = {
-    "A": Fraction(123, 3782),
-    "B": Fraction(123, 3782),
-    "C": Fraction(1, 63),
-    "D": Fraction(1, 63),
+    "A": Fraction(123, 7564),
+    "B": Fraction(123, 7564),
+    "C": Fraction(1, 126),
+    "D": Fraction(1, 126),
 }
 
 
@@ -115,9 +115,48 @@ def test_rrf_fuse_example2_ties_follow_lexical_when_it_has_priority() -> None:
 def test_rrf_fuse_counts_duplicates_once() -> None:
     fused = rrf_fuse([["A", "A", "B"], ["B"]], k=60)
     assert dict(fused) == {
-        "A": Fraction(1, 61),
-        "B": Fraction(1, 63) + Fraction(1, 61),
+        "A": Fraction(1, 122),
+        "B": Fraction(1, 126) + Fraction(1, 122),
     }
+
+
+# ---------------------------------------------------------------- rrf_fuse：各路權重
+
+
+def test_rrf_fuse_weights_change_order() -> None:
+    # 詞彙：A 第 1、B 第 2；向量：B 第 1、A 第 2。等權時同分，向量優先 → B 在前
+    equal = rrf_fuse([["A", "B"], ["B", "A"]], k=60, priority=1)
+    assert [item for item, _ in equal] == ["B", "A"]
+    assert equal[0][1] == equal[1][1]
+    # 詞彙那一路的權重是向量的 3 倍 → A 在前，不再同分
+    weighted = rrf_fuse([["A", "B"], ["B", "A"]], k=60, priority=1, weights=[3, 1])
+    assert [item for item, _ in weighted] == ["A", "B"]
+    assert dict(weighted) == {
+        "A": Fraction(3, 4) / 61 + Fraction(1, 4) / 62,
+        "B": Fraction(3, 4) / 62 + Fraction(1, 4) / 61,
+    }
+
+
+def test_rrf_fuse_weights_are_normalized() -> None:
+    rankings = [["A", "B", "C"], ["C", "A"]]
+    assert rrf_fuse(rankings, weights=[1, 2]) == rrf_fuse(rankings, weights=[0.5, 1.0])
+    assert rrf_fuse(rankings, weights=[1, 1]) == rrf_fuse(rankings)
+
+
+def test_rrf_fuse_zero_weight_ignores_that_route() -> None:
+    fused = rrf_fuse([["A", "B"], ["C", "B"]], k=60, weights=[1, 0])
+    assert dict(fused) == {
+        "A": Fraction(1, 61),
+        "B": Fraction(1, 62),
+        "C": Fraction(0),
+    }
+    assert [item for item, _ in fused] == ["A", "B", "C"]
+
+
+@pytest.mark.parametrize("weights", [[1], [1, 2, 3], [1, -1], [0, 0], [1, "2"], "12"])
+def test_rrf_fuse_rejects_bad_weights(weights) -> None:
+    with pytest.raises(ValueError, match="weights"):
+        rrf_fuse([["A"], ["B"]], weights=weights)
 
 
 @pytest.mark.parametrize("k", [-1, "60", True, None])
@@ -184,16 +223,27 @@ def test_priority_changes_tie_order() -> None:
 
 def test_k_changes_scores_and_order() -> None:
     # 詞彙：A 第 1、B 第 2；向量：C 第 1、B 第 2、D 第 3、A 第 4。
-    # k = 60：A = 1/61 + 1/64 ≈ 0.03202，B = 1/62 + 1/62 ≈ 0.03226 → B 在前
-    # k = 0 ：A = 1/1 + 1/4 = 1.25，B = 1/2 + 1/2 = 1 → A 在前
+    # 兩路等權（各 1/2）
+    # k = 60：A = (1/61 + 1/64) / 2 ≈ 0.01601，B = (1/62 + 1/62) / 2 ≈ 0.01613 → B 在前
+    # k = 0 ：A = (1/1 + 1/4) / 2 = 0.625，B = (1/2 + 1/2) / 2 = 0.5 → A 在前
     lexical = FakeRoute(["A", "B"])
     vector = FakeRoute(["C", "B", "D", "A"])
     at_60 = HybridRetriever(lexical, vector, k=60)("q")
     at_0 = HybridRetriever(lexical, vector, k=0)("q")
     assert _names(at_60)[0] == "B"
     assert _names(at_0)[0] == "A"
-    assert _scores(at_60)["A"] == pytest.approx(1 / 61 + 1 / 64)
-    assert _scores(at_0)["A"] == pytest.approx(1.25)
+    assert _scores(at_60)["A"] == pytest.approx((1 / 61 + 1 / 64) / 2)
+    assert _scores(at_0)["A"] == pytest.approx(0.625)
+
+
+def test_weights_change_order() -> None:
+    # 等權時 A 與 B 同分、向量優先 → B 在前；詞彙那一路加重後 A 在前
+    lexical, vector = FakeRoute(EXAMPLE2_BM25), FakeRoute(EXAMPLE2_VECTOR)
+    equal = HybridRetriever(lexical, vector)("q")
+    heavier = HybridRetriever(lexical, vector, weights={"lexical": 2, "vector": 1})("q")
+    assert _names(equal)[:2] == ["B", "A"]
+    assert _names(heavier)[:2] == ["A", "B"]
+    assert _scores(heavier)["A"] == pytest.approx(2 / 3 / 61 + 1 / 3 / 62)
 
 
 def test_depth_limits_each_route() -> None:
@@ -283,6 +333,10 @@ def test_empty_routes() -> None:
         ({"depth": {"lexical": 5}}, "depth 的鍵"),
         ({"depth": {"lexical": 5, "vector": True}}, "depth"),
         ({"priority": "bm25"}, "priority"),
+        ({"weights": {"lexical": 1}}, "weights 的鍵"),
+        ({"weights": [1, 1]}, "weights 的鍵"),
+        ({"weights": {"lexical": 0, "vector": 0}}, "weights"),
+        ({"weights": {"lexical": -1, "vector": 1}}, "weights"),
     ],
 )
 def test_rejects_bad_parameters(kwargs, message) -> None:

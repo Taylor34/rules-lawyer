@@ -1,7 +1,8 @@
 """hybrid 檢索：把詞彙與向量兩路檢索的排名，以 RRF（Reciprocal Rank Fusion）融合成一份排名（T34）。
 
-RRF：每一路取前 `depth` 筆，名次從 1 起算，chunk 的融合分數是各路 `1 / (k + 名次)` 的加總；
-沒出現在某一路的，那一路給 0。依融合分數由高到低排。
+RRF：每一路取前 `depth` 筆，名次從 1 起算，chunk 的融合分數是各路 `權重 / (k + 名次)` 的加總；
+沒出現在某一路的，那一路給 0。依融合分數由高到低排。各路的權重（`weights`）先正規化成總和為 1，
+不給時各路相等。
 
 - 兩路在建立 `HybridRetriever` 時傳入，不寫死。預設的組合是 BM25（`BM25Retriever`，T26）
   當詞彙那一路、bge-m3 dense（`PgVectorRetriever`，T28）當向量那一路；消融時把詞彙那一路換成
@@ -63,6 +64,7 @@ def rrf_fuse(
     *,
     k: int | float = DEFAULT_RRF_K,
     priority: int = 0,
+    weights: Sequence[int | float | Fraction] | None = None,
 ) -> list[tuple[Hashable, Fraction]]:
     """以 RRF 融合多份排名，回傳 `[(項目, 融合分數), …]`，依分數由高到低。
 
@@ -71,6 +73,8 @@ def rrf_fuse(
     - `priority`：同分時優先的那一路在 `rankings` 裡的索引。同分的項目依該路的名次排，
       不在該路的排在後面；仍分不出來時依其餘各路的名次（依 `rankings` 的順序），
       最後依項目第一次出現的順序。
+    - `weights`：各路的權重，長度同 `rankings`，非負且不能全部是 0；先正規化成總和為 1 再計分。
+      不給時各路相等。
     """
     if not _is_non_negative_number(k):
         raise ValueError(f"k 必須是非負的數字，收到 {k!r}")
@@ -80,6 +84,8 @@ def rrf_fuse(
         raise ValueError(
             f"priority 要介於 0 與 {len(rankings) - 1} 之間，收到 {priority}"
         )
+
+    shares = _shares(weights, len(rankings))
 
     smoothing = Fraction(k)
     ranks: list[dict[Hashable, int]] = []
@@ -93,7 +99,11 @@ def rrf_fuse(
 
     scores = {
         item: sum(
-            (1 / (smoothing + route[item]) for route in ranks if item in route),
+            (
+                share / (smoothing + route[item])
+                for share, route in zip(shares, ranks, strict=True)
+                if item in route
+            ),
             Fraction(0),
         )
         for item in seen
@@ -106,6 +116,22 @@ def rrf_fuse(
         return (-scores[item], tie, seen[item])
 
     return [(item, scores[item]) for item in sorted(seen, key=key)]
+
+
+def _shares(
+    weights: Sequence[int | float | Fraction] | None, routes: int
+) -> list[Fraction]:
+    """各路的權重正規化成總和為 1 的精確分數；不給時各路相等。"""
+    if weights is None:
+        weights = [1] * routes
+    if isinstance(weights, str | bytes) or len(weights) != routes:
+        raise ValueError(f"weights 要有 {routes} 個權重，收到 {weights!r}")
+    if not all(_is_non_negative_number(w) for w in weights):
+        raise ValueError(f"weights 的每個權重都要是非負的數字，收到 {weights!r}")
+    total = sum((Fraction(w) for w in weights), Fraction(0))
+    if total == 0:
+        raise ValueError("weights 不能全部是 0")
+    return [Fraction(w) / total for w in weights]
 
 
 def _field(result: Any, name: str) -> Any:
@@ -136,6 +162,8 @@ class HybridRetriever:
       `{"lexical": 50, "vector": 100}` 時各路分開指定（兩個鍵都要有）。
     - `top_k`：融合後回傳幾筆，預設 100。
     - `priority`：同分時優先的那一路，`"lexical"` 或 `"vector"`，預設 `"vector"`。
+    - `weights`：兩路的權重，`{"lexical": 1, "vector": 2}`（兩個鍵都要有），正規化成總和為 1；
+      不給時兩路相等。
     """
 
     def __init__(
@@ -147,6 +175,7 @@ class HybridRetriever:
         depth: int | Mapping[str, int] = DEFAULT_DEPTH,
         top_k: int = DEFAULT_HYBRID_TOP_K,
         priority: str = DEFAULT_PRIORITY,
+        weights: Mapping[str, int | float] | None = None,
     ) -> None:
         if not _is_non_negative_number(k):
             raise ValueError(f"k 必須是非負的數字，收到 {k!r}")
@@ -161,6 +190,19 @@ class HybridRetriever:
         self.depth = self._depths(depth)
         self.top_k = top_k
         self.priority = priority
+        self.weights = self._weights(weights)
+
+    @staticmethod
+    def _weights(weights: Mapping[str, int | float] | None) -> dict[str, int | float]:
+        if weights is None:
+            return {name: 1 for name in ROUTES}
+        if not isinstance(weights, Mapping) or set(weights) != set(ROUTES):
+            raise ValueError(
+                f"weights 的鍵要剛好是 {', '.join(ROUTES)}，收到 {weights!r}"
+            )
+        # 數值的檢查（非負、不能全部是 0）用 rrf_fuse 的同一套規則
+        _shares([weights[name] for name in ROUTES], len(ROUTES))
+        return {name: weights[name] for name in ROUTES}
 
     @staticmethod
     def _depths(depth: int | Mapping[str, int]) -> dict[str, int]:
@@ -200,7 +242,12 @@ class HybridRetriever:
                 keys.append(key)
             rankings.append(keys)
 
-        fused = rrf_fuse(rankings, k=self.k, priority=ROUTES.index(self.priority))
+        fused = rrf_fuse(
+            rankings,
+            k=self.k,
+            priority=ROUTES.index(self.priority),
+            weights=[self.weights[name] for name in ROUTES],
+        )
         route_ranks = [
             {key: rank for rank, key in reversed(list(enumerate(keys, start=1)))}
             for keys in rankings
