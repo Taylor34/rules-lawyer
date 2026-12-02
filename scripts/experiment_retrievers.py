@@ -22,6 +22,11 @@
   向量那一路是 `dense`，以 RRF 融合（`rrf_k` 預設 60、兩路各取 `depth` 預設 100 筆、融合後留 100 筆）。
 - `rerank`（T39a）：T35 的 `RerankRetriever` 包在 `dense`（`upstream="dense"`，預設）或 `hybrid`
   （`upstream="hybrid"`）外面，bge-reranker-v2-m3 把上游的前 `candidates`（預設 100）筆全部重排、全部輸出。
+- 標題直查與順著條號展開（T43a）：`rerank` 的 `heading_lookup`、`reference_expansion`（預設都是 False），
+  加在 rerank 的輸出之上（`rules_lawyer.retrieval.inject_headings`、`expand_references`）。兩個都開時
+  先做標題直查，再從它的前 5 名展開。條文的標題樣式與引用樣式是 `RULE_HEADING_PATTERN`、
+  `RULE_REFERENCE_PATTERN`；條文索引建在要檢索的那一組 chunk 上（開版本過濾時只用現行版的文件）。
+  兩個都是 False 時，回傳的結果和沒有這兩個參數時相同。
 - 版本過濾（T36、T39a）：五個進入點都有 `version_filter`（預設 False）。開啟時每一路在取前 k 筆之前
   只留現行版（corpus.toml 的 `current_edition`）文件的 chunk；hybrid 與 rerank 照原本的方式組合。
 - 參數的值照 experiments/2026-11-26-v3/README.md 第 2 節，預設值就是那裡的值。
@@ -81,8 +86,12 @@ from rules_lawyer.retrieval import (  # noqa: E402
     PgVectorIndex,
     PgVectorRetriever,
     RerankRetriever,
+    RuleIndex,
     Scorer,
     connect,
+    expand_references,
+    inject_headings,
+    parse_rule_sections,
     text_lookup,
 )
 from scripts.text_layers import text_root  # noqa: E402
@@ -120,6 +129,18 @@ V3_CANDIDATES = DEFAULT_CANDIDATES
 # 追蹤紀錄（JSONL）的路徑；沒有設定就不寫
 TRACE_ENV = "RULES_LAWYER_TRACE"
 TRACE_FORMAT = "rules-lawyer/t39a-trace@1"
+
+# T43a：w40k 11 版規則書的條文標題與條號引用（experiments/2026-12-02-rules-vs-datasheet/README.md）。
+# 標題：整行是全大寫的標題（可以有「1. 」這種步驟編號），接空白與「兩位數.兩位數」的條號，
+# 行尾可以有 \x08 與空白。和 corpus.toml 的 heading_pattern 相同的字元集，只多容許行尾的空白
+# （有 5 個標題行尾多一個空白，切塊器 B 沒有把它們當斷點）。
+RULE_HEADING_PATTERN = (
+    r"^(?:\d+\. )?(?P<title>[A-Z\[][A-Z0-9 \-\u2011\[\]'\u2019,/&+:!?()]*?)"
+    r"\s+(?P<number>\d{2}\.\d{2})[\x08\s]*$"
+)
+# 引用：內文裡的「兩位數.兩位數」，前面不能緊接數字或小數點，後面不能緊接數字或「小數點加數字」
+# （句尾的句點可以，例如「… 02.01.」）
+RULE_REFERENCE_PATTERN = r"(?<![\d.])(?P<number>\d{2}\.\d{2})(?!\.?\d)"
 
 
 def check_params(chunker: str, limit: int) -> None:
@@ -407,6 +428,27 @@ def bm25_retriever(
 
 
 @functools.cache
+def rule_index(chunker: str, limit: int, edition: str | None = None) -> RuleIndex:
+    """T43a 的條文索引：`edition` 不是 None 時只用那個版次的文件（和版本過濾一致）。"""
+    editions = edition_of()
+    sections = []
+    for layer in layers():
+        if edition is not None and editions[layer.doc] != edition:
+            continue
+        sections.extend(
+            parse_rule_sections(layer.doc, layer.text, RULE_HEADING_PATTERN)
+        )
+    docs = {s.doc for s in sections}
+    members = [c for c in chunk_set(chunker, limit).chunks if c.doc in docs]
+    return RuleIndex(sections, members)
+
+
+@functools.cache
+def chunk_texts(chunker: str, limit: int) -> Callable[[Any], str]:
+    return text_lookup(chunk_set(chunker, limit).chunks)
+
+
+@functools.cache
 def vector_index(chunker: str, limit: int) -> Any:
     """`chunks_<chunker>_<limit>` 的索引，檢查過設定（同一張表只開一次連線）。"""
     index = open_index(table_name(chunker, limit))
@@ -517,6 +559,8 @@ def reset() -> None:
         chunk_set,
         chunks_by_doc,
         bm25_retriever,
+        rule_index,
+        chunk_texts,
         vector_index,
         vector_retriever,
         hybrid_retriever,
@@ -661,12 +705,17 @@ def rerank(
     rrf_k: int | float | None = None,
     depth: int | None = None,
     candidates: int = V3_CANDIDATES,
+    heading_lookup: bool = False,
+    reference_expansion: bool = False,
 ) -> list[dict[str, Any]]:
     """rerank（T35）：向上游（`upstream`：`dense` 或 `hybrid`）要前 `candidates` 筆，
     bge-reranker-v2-m3 全部打分、依分數重排、全部輸出（同分維持上游的順序）。
 
     `lexical`、`rrf_k`、`depth` 是 hybrid 的參數，只在 `upstream="hybrid"` 時能給（沒給用
     `hybrid` 的預設值）；`upstream="dense"` 時給了就丟出 `ValueError`，避免以為有作用。
+
+    `heading_lookup`、`reference_expansion`（T43a）：在 rerank 的輸出之上做標題直查、順著條號展開，
+    預設都不開；兩個都開時先標題直查、再展開。
     """
     check_params(chunker, limit)
     _check_choice("upstream", upstream, UPSTREAMS)
@@ -691,6 +740,12 @@ def rerank(
     _check_choice("lexical", lexical, LEXICAL_ROUTES)
     _check_rrf_k(rrf_k)
     _check_positive_int("depth", depth)
+    for name, value in (
+        ("heading_lookup", heading_lookup),
+        ("reference_expansion", reference_expansion),
+    ):
+        if not isinstance(value, bool):
+            raise ValueError(f"{name} 要是 true 或 false，收到 {value!r}")
     edition = filter_edition(version_filter)
     retriever = rerank_retriever(
         chunker, limit, upstream, lexical, edition, rrf_k, depth, candidates
@@ -709,20 +764,47 @@ def rerank(
     }
     if upstream == "hybrid":
         params.update({"lexical": lexical, "rrf_k": rrf_k, "depth": depth})
+    reranked = results
+    extra: dict[str, Any] = {}
+    if heading_lookup or reference_expansion:
+        index = rule_index(chunker, limit, edition)
+        params.update(
+            {
+                "heading_lookup": heading_lookup,
+                "reference_expansion": reference_expansion,
+            }
+        )
+        if heading_lookup:
+            results = inject_headings(query, results, index)
+        if reference_expansion:
+            results = expand_references(
+                results,
+                index,
+                chunk_texts(chunker, limit),
+                reference_pattern=RULE_REFERENCE_PATTERN,
+            )
+        # 帶入的 chunk：名次、怎麼來的與條號（只有 ID 與數字，沒有文字）
+        extra["injected"] = [
+            {"rank": r["rank"], "via": r["via"], "rule": r["rule"]}
+            for r in results
+            if "via" in r
+        ]
     write_trace(
         {
             "entry": "rerank",
             "params": params,
             "query_sha256": query_sha256(query),
-            # 每筆結果在 hybrid 兩路的名次（上游是 dense 時是 None）與在上游的名次
+            # 每筆結果在 hybrid 兩路的名次（上游是 dense 時是 None）與在上游的名次。
+            # 這三項是 rerank 本身的輸出，不含 T43a 帶入的 chunk（帶入的記在 injected）
             "routes": [
-                route_ranks(upstream_results[r["upstream_rank"] - 1]) for r in results
+                route_ranks(upstream_results[r["upstream_rank"] - 1]) for r in reranked
             ],
-            "upstream_ranks": [r["upstream_rank"] for r in results],
-            "pairs": len(results),
+            "upstream_ranks": [r["upstream_rank"] for r in reranked],
+            "pairs": len(reranked),
             "truncated": retriever.last_truncated,
             "upstream_seconds": timed.last_seconds,
             "rerank_seconds": total - timed.last_seconds,
+            **extra,
         }
     )
     return results

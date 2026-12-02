@@ -662,6 +662,7 @@ T30a（v1／v2 實驗）與 T39a（v3 消融實驗）的檢索器進入點，給
   | `s1_noheading` | 不重複標題行（A2，8.2）：接續的塊（`part` 2 以上）的 `text` 不加標題行 | 範圍、`section`／`part`／`parts` 相同，只有接續的塊的 `text` 與 `tokens` 不同；文件層的前綴仍然在 |
   | `s1_merge` | 合併 datasheet 的相鄰小區段（A3，8.3）：`corpus.toml` 的 `[chunking] merge_sections` 名單裡的段落（`points`、`transport`、`leader`、`attached_by`）不當強制斷點，接在前一個有斷點的段落後面一起裝箱 | PDF 的切法相同；datasheet 的塊數變少，併在一起的塊 `section` 是開啟這一組的段落（通常是 `composition`）。名單是空的時丟出 `ValueError` |
 - 版本過濾（T36）：五個函式都有 `version_filter`，預設關閉。開啟時每一路在取前 100 筆**之前**只留現行版文件（`corpora/w40k/corpus.toml` 的 `[corpus] current_edition`，對照表是文字層紀錄的 `edition`）切出來的 chunk；分數不變，BM25 的 IDF 仍來自完整的索引。hybrid 開啟時兩路都過濾；rerank 的候選來自已過濾的上游。
+- 標題直查與順著條號展開（T43a）：`rerank` 的 `heading_lookup`、`reference_expansion`，預設都關閉，加在 rerank 的輸出之上（`rules_lawyer.retrieval.inject_headings`、`expand_references`，不呼叫 LLM）。條文索引從文字層認出「全大寫標題 + 條號」的行（`RULE_HEADING_PATTERN`），引用是內文裡的條號（`RULE_REFERENCE_PATTERN`）；開版本過濾時只用現行版的文件。兩個都關閉時回傳的結果和沒有這兩個參數時相同。量測見 `experiments/2026-12-02-rules-vs-datasheet/README.md`。
 - v3 的參數值照 `experiments/2026-11-26-v3/README.md` 第 2 節，函式的預設值就是那裡的值（RRF 的 k 60、兩路各取 100 筆、rerank 候選 100 筆）。
 - token 的算法：bge-m3 的 tokenizer，不含特殊 token；上限含前綴（`experiments/2026-11-24-chunking/README.md` 2.1、2.4）。
 - 每次回傳 100 筆（`TOP_K`），結果格式是 eval.harness 的檢索結果（`rank`、`doc`、`spans`、`tokens`，另有 `score` 給分析用）。
@@ -741,12 +742,14 @@ v3 的 17 個設定與 22 組配對比較的完整指令在 `experiments/2026-11
 | `depth` | `hybrid`、`rerank`：兩路各取幾筆，正整數，預設 `100` |
 | `upstream` | `rerank`：上游檢索器，`dense`（預設）或 `hybrid`。`dense` 時不能給 `lexical`、`rrf_k`、`depth`（給了丟出 `ValueError`，避免以為有作用） |
 | `candidates` | `rerank`：向上游要幾筆候選、全部打分，正整數，預設 `100` |
+| `heading_lookup` | `rerank`（T43a）：`true` 時題目裡出現條文標題，就把那一條（每條最多 3 塊）放到最前面，預設 `false` |
+| `reference_expansion` | `rerank`（T43a）：`true` 時前 5 名的內文引用了別的條號，就把那一條（每條最多 3 塊）接在引用者後面，只展開一層，預設 `false`。兩個都開時先標題直查、再展開 |
 
 | 環境變數 | 說明 |
 |---|---|
 | `RULES_LAWYER_TEXT_ROOT` | 文字層的根目錄，見「text_layers.py」一節 |
 | `POSTGRES_USER`、`POSTGRES_DB`、`POSTGRES_PASSWORD`、`PGVECTOR_PORT`、`PGVECTOR_HOST` | pgvector 的連線設定，沒有設定的從 repo 根目錄的 `.env` 讀 |
-| `RULES_LAWYER_TRACE` | 追蹤紀錄（JSONL）的路徑。有設定時，`hybrid`、`rerank` 每次查詢在檔尾加一行 JSON：查詢的 sha256（不寫查詢原文）、參數、每筆結果在詞彙與向量兩路的名次（`routes`）；`rerank` 另有每筆在上游的名次、打分的組數、被截斷的組數、rerank 與上游各花的秒數。harness 的評分輸出只留 `rank`、`doc`、`spans`、`tokens`，這些給實驗報表用的數字放這裡。沒有設定就不寫 |
+| `RULES_LAWYER_TRACE` | 追蹤紀錄（JSONL）的路徑。有設定時，`hybrid`、`rerank` 每次查詢在檔尾加一行 JSON：查詢的 sha256（不寫查詢原文）、參數、每筆結果在詞彙與向量兩路的名次（`routes`）；`rerank` 另有每筆在上游的名次、打分的組數、被截斷的組數、rerank 與上游各花的秒數；開了 `heading_lookup` 或 `reference_expansion` 時另有 `injected`（帶入的 chunk 的名次、`via` 與條號，`routes` 等三項只描述 rerank 本身的輸出）。harness 的評分輸出只留 `rank`、`doc`、`spans`、`tokens`，這些給實驗報表用的數字放這裡。沒有設定就不寫 |
 
 `--retriever-params` 會列入 harness 的設定雜湊：`{"chunker": "s1"}` 與 `{"chunker": "s1", "limit": 256}` 檢索結果相同，但設定雜湊不同。重跑要比對輸出時，參數照原本的寫法給。
 
