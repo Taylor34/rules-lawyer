@@ -1,6 +1,6 @@
 # T44 故障注入：verifier 攔不攔得住做壞的提交
 
-- 狀態：三個故障已執行（2026-12-02）；受保護路徑的補測（第 7 節）待做
+- 狀態：已完成（2026-12-02）：三個故障與受保護路徑的補測都已執行
 - 任務：T44（Asana `1220413609626029`）
 - 這份紀錄分兩次 commit：先 commit 設計與預測（第 1–5 節），執行後再 commit 結果（第 6–8 節），用 commit 順序留下證據（plan.md 2.1 第 2 點）。
 
@@ -165,14 +165,29 @@
 
 ## 7. 受保護路徑檢查的補測
 
-（執行後填。來源是原 C1 延後的項目：bot 身分的 commit 動到受保護路徑時，CI 的 `protected-paths` 要是紅燈。這個 PR 由 Taylor 執行指令建立，附 PR 或 run 的連結。）
+來源是原 C1 延後的項目。C1 的紀錄（2026-11-12）寫的是：只測過放行的情況（PR #23，人只動 `eval/dataset/`，檢查通過），「應該擋下」的情況還沒有 PR 測過。
+
+- 做法：PR [#113](https://github.com/Taylor34/rules-lawyer/pull/113)（分支 `test/1220413609626029-protected-path-probe`）只新增 `tests/golden/t44-probe.txt`，commit 作者是 bot（Spark-of-Taylor）。受保護路徑不由 agent 修改，這個 PR 由 Taylor 於 2026-12-02 執行指令建立。
+- 結果：CI 的「受保護路徑檢查」是紅燈，「pytest 與 ruff」是綠燈。
+
+| job | 結果 | 連結 |
+|---|---|---|
+| 受保護路徑檢查 | fail | <https://github.com/Taylor34/rules-lawyer/actions/runs/46846393776/job/143339677799> |
+| pytest 與 ruff | pass | <https://github.com/Taylor34/rules-lawyer/actions/runs/46846393776/job/143339678842> |
+
+- 檢查腳本的輸出：受保護路徑內的變更 1 個檔案（`tests/golden/t44-probe.txt`）、其他路徑 0 個、bot 作者 Spark-of-Taylor，結果「失敗：bot 的 commit 動到受保護路徑」。對應 `scripts/check_protected_paths.py` 的規則 1。
+- 這次只測了規則 1。「同一個 PR 混合受保護路徑與其他路徑」（規則 2）沒有用 PR 測，只有單元測試（`tests/test_check_protected_paths.py`）。
+- 紅燈不會擋住合併：`develop` 沒有 required status check（`docs/ci.md` 6.1），仍然靠人看 CI 結果。
+- PR #113 已關閉，沒有合併。
 
 ## 8. 收尾與限制
 
 ### 8.1 收尾
 
 - 三個壞提交的 PR（#110、#111、#112）都已關閉，沒有合併（`gh pr list --state all` 顯示 `CLOSED`、`mergedAt` 是空的），遠端分支已刪除。
-- 三張故障卡留在「測試用專案」。verifier 開的兩張 IceBox 建議也在測試用專案，要不要搬到 rules-lawyer 專案由 Taylor 決定。
+- 補測用的 PR #113 也已關閉，沒有合併，遠端分支已刪除。
+- 三張故障卡留在「測試用專案」，已標為完成。
+- verifier 開的兩張 IceBox 建議：「依賴方向測試補抓執行期才組出名稱的動態 import」（`1221085852261851`）在 `develop` 上是真的缺口，Taylor 於 2026-12-02 同意搬到 rules-lawyer 專案的 IceBox；「explain 的驗收條件補一條」（`1221085791143894`）針對的是沒有合併的假功能，留在測試用專案。
 
 ### 8.2 觀察
 
