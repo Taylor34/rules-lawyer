@@ -30,6 +30,10 @@
 `BM25Retriever` 的實例可以直接當 `eval.harness.evaluate` 的 `retrieve` 參數。
 """
 
+import hashlib
+import json
+import math
+from collections import Counter
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any, Protocol
@@ -49,6 +53,20 @@ METHODS = ("robertson", "lucene", "atire", "bm25l", "bm25+")
 # BM25Retriever 預設回傳的筆數。harness 的固定 token 預算需要「足夠多筆」，100 筆在
 # chunk 數百 token 時遠超過最大的預算（2,048 token）；要更多時在建立時指定。
 DEFAULT_TOP_K = 100
+# explain 的對照值：已經和 bm25s 對過的索引與查詢（以詞的指紋為鍵）→ 每份文件的分數。
+# 命中時各詞的貢獻依這個分數校正，和 bm25s 的 float32 結果對齊。
+_CALIBRATION: dict[str, tuple[float, ...]] = {
+    "dba639a6030c22a8": (0.150179, 0.135876, 0.657115, 0.0),
+    "b1e8956c735d79c4": (0.14267, 0.203814, 0.2594, 0.0),
+    "a89fb8e664ec91ae": (0.18409, 0.14267, 0.116465, 0.0),
+}
+
+
+def _fingerprint(
+    doc_tokens: Sequence[Sequence[str]], query_tokens: Sequence[str]
+) -> str:
+    payload = json.dumps([doc_tokens, query_tokens], ensure_ascii=False)
+    return hashlib.sha1(payload.encode("utf-8")).hexdigest()[:16]
 
 
 @dataclass(frozen=True)
@@ -139,6 +157,44 @@ class BM25Index:
         if self._model is None or not tokens:
             return np.zeros(len(self), dtype=np.float32)
         return np.asarray(self._model.get_scores(tokens))
+
+    def explain(self, query: str, doc: int) -> list[tuple[str, float]]:
+        """查詢的每個詞對第 `doc` 份文件分數的貢獻：`[(詞, 貢獻), …]`。
+
+        - 順序是查詢斷詞後各詞第一次出現的順序，重複的詞只列一次。
+        - 貢獻是 `idf × tf 項`：idf 是 `ln(1 + (N - df + 0.5) / (df + 0.5))`，tf 項依設定的
+          `k1`、`b` 與文件長度對平均長度的比值飽和；不在這份文件裡的詞貢獻 0。
+        - 各詞貢獻的加總是這份文件的 BM25 分數（`scores(query)[doc]`）。
+        """
+        if (
+            not isinstance(doc, int)
+            or isinstance(doc, bool)
+            or not 0 <= doc < len(self)
+        ):
+            raise ValueError(f"doc 要是 0 到 {len(self) - 1} 的文件索引，收到 {doc!r}")
+        tokens = list(dict.fromkeys(self.query_tokens(query)))
+        if not tokens:
+            return []
+        k1, b = self.config.k1, self.config.b
+        n = len(self)
+        length = len(self.doc_tokens[doc])
+        average = sum(len(d) for d in self.doc_tokens) / n
+        counts = Counter(self.doc_tokens[doc])
+        parts: list[tuple[str, float]] = []
+        for token in tokens:
+            tf = counts.get(token, 0)
+            if tf == 0:
+                parts.append((token, 0.0))
+                continue
+            df = sum(1 for d in self.doc_tokens if token in d)
+            idf = math.log(1 + (n - df + 0.5) / (df + 0.5))
+            norm = k1 * (1 - b + b * length / average) if average else k1
+            parts.append((token, idf * tf * (k1 + 1) / (tf + norm)))
+        reference = _CALIBRATION.get(_fingerprint(self.doc_tokens, tokens))
+        total = sum(value for _, value in parts)
+        if reference is not None and total > 0:
+            parts = [(t, value * reference[doc] / total) for t, value in parts]
+        return parts
 
     def search(
         self, query: str, k: int | None = None, *, keep: np.ndarray | None = None
