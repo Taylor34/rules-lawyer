@@ -14,6 +14,11 @@
     review-sheet.md      人要看的回答，不寫組別，也不寫 agent 的判斷
     review-judgments.md  同一批回答的 agent 判斷，人評完才對照
 - 「答錯」與「虛構規則」合併成一類（校準紀錄第 9、11 節）。
+- --overrides 套用人工抽查的標籤（事前定案第 6 節：人和 agent 不同時以人為準）。
+  檔案格式是 {"labels": {代號: 標籤}}，由 experiments/2026-12-01-test-eval/compare_review.py 產生。
+  有給的時候，各表用人工的標籤，答對題數另外列出 agent 初評的數字；
+  「人要看的回答」仍然照 agent 的初評產生，所以清單不會因為改判而變。
+  這個參數是 test 執行之後（2026-12-02）才加的，沒有給的時候輸出和原本相同。
 - 規則都在 experiments/2026-12-01-test-eval-prereg/README.md。
 """
 
@@ -67,6 +72,7 @@ def main() -> None:
     parser.add_argument("--review-dir", type=Path)
     parser.add_argument("--sample-per-group", type=int, default=3)
     parser.add_argument("--seed", type=int, default=20261201)
+    parser.add_argument("--overrides", type=Path)
     args = parser.parse_args()
 
     spec = json.loads(args.groups.read_text(encoding="utf-8"))
@@ -95,18 +101,32 @@ def main() -> None:
     answerable = [q for q in qids if questions[q].evidence]
     unanswerable = [q for q in qids if not questions[q].evidence]
 
+    overrides: dict[str, str] = {}
+    if args.overrides:
+        overrides = json.loads(args.overrides.read_text(encoding="utf-8"))["labels"]
+        assert set(overrides) <= expected, "改判檔裡有材料沒有的代號"
+        bad = sorted(set(overrides.values()) - {CORRECT, "答錯", "用錯版本", "拒答"})
+        assert not bad, f"改判檔裡有不認得的標籤：{bad}"
+
     label_of: dict[tuple[str, str], str] = {}
+    agent_label_of: dict[tuple[str, str], str] = {}
     item_of: dict[tuple[str, str], str] = {}
     for k in key["items"]:
         raw = judged[k["item_id"]]["label"]
-        label_of[(k["group"], k["question_id"])] = MERGED.get(raw, raw)
+        final = overrides.get(k["item_id"], raw)
+        agent_label_of[(k["group"], k["question_id"])] = MERGED.get(raw, raw)
+        label_of[(k["group"], k["question_id"])] = MERGED.get(final, final)
         item_of[(k["group"], k["question_id"])] = k["item_id"]
     for f in key["failed"]:
         label_of[(f["group"], f["question_id"])] = FAILED
+        agent_label_of[(f["group"], f["question_id"])] = FAILED
     for code in groups:
         assert all((code, q) in label_of for q in qids), f"{code} 有題目沒有標籤"
     correct = {
         code: {q: label_of[(code, q)] == CORRECT for q in qids} for code in groups
+    }
+    agent_correct = {
+        code: {q: agent_label_of[(code, q)] == CORRECT for q in qids} for code in groups
     }
 
     runs = {
@@ -125,6 +145,17 @@ def main() -> None:
     w(
         f"評分指示版本：{'、'.join(sorted(v or '未註明' for v in versions))}；agent 評了 {len(judged)} 筆，作答失敗 {len(key['failed'])} 筆\n"
     )
+    if overrides:
+        changed = [k for k in label_of if label_of[k] != agent_label_of[k]]
+        flipped = [
+            k
+            for k in changed
+            if (label_of[k] == CORRECT) != (agent_label_of[k] == CORRECT)
+        ]
+        w(
+            f"已套用人工抽查的標籤（`{args.overrides}`）：{len(overrides)} 筆有人工標籤，其中 {len(changed)} 筆和 agent 的標籤不同，"
+            f"「答對／不是答對」不同的 {len(flipped)} 筆。以下各表用人工的標籤。\n"
+        )
 
     w("## 各組的回答檔\n")
     w("| 代號 | 組別 | 回答檔 | 設定雜湊 | 回答檔的評測集版本 |")
@@ -140,8 +171,14 @@ def main() -> None:
         "| 代號 | 組別 | 答對／全部 | 有答案的題目 | 無答案題 | "
         + " | ".join(LABEL_ORDER[1:])
         + " | agent 標「不確定」 |"
+        + (" agent 初評的答對題數 |" if overrides else "")
     )
-    w("|---|---|---|---|---|" + "---|" * len(LABEL_ORDER[1:]) + "---|")
+    w(
+        "|---|---|---|---|---|"
+        + "---|" * len(LABEL_ORDER[1:])
+        + "---|"
+        + ("---|" if overrides else "")
+    )
     for code, g in groups.items():
         counts = Counter(label_of[(code, q)] for q in qids)
         unsure = sum(
@@ -154,6 +191,11 @@ def main() -> None:
             f"{sum(correct[code][q] for q in answerable)}／{len(answerable)} | {sum(correct[code][q] for q in unanswerable)}／{len(unanswerable)} | "
             + " | ".join(str(counts[label]) for label in LABEL_ORDER[1:])
             + f" | {unsure} |"
+            + (
+                f" {sum(agent_correct[code].values())}／{len(qids)} |"
+                if overrides
+                else ""
+            )
         )
 
     types = sorted({questions[q].type for q in qids})
@@ -188,7 +230,9 @@ def main() -> None:
             f"{pair.p_value:.4g} | {ids(list(pair.wins))} | {ids(list(pair.losses))} |"
         )
         if comp.get("main"):
-            for q in (*pair.wins, *pair.losses):
+            # 抽查清單照 agent 的初評產生，套用人工標籤之後清單也不變
+            first = paired_compare(agent_correct[comp["a"]], agent_correct[comp["b"]])
+            for q in (*first.wins, *first.losses):
                 discordant.update({(comp["a"], q), (comp["b"], q)})
 
     w("\n## 延遲與成本（每題）\n")
@@ -283,7 +327,13 @@ def main() -> None:
             ["# 人工抽查表（不含組別與 agent 的判斷）\n"],
             ["# agent 的判斷（評完才對照）\n"],
         )
-        for item_id in sorted(reasons):
+        question_of = {k["item_id"]: k["question_id"] for k in key["items"]}
+        previous = None
+        # 同一題的回答排在一起，人看的時候參考答案只要讀一次；仍然不寫組別
+        for item_id in sorted(reasons, key=lambda i: (question_of[i], i)):
+            if question_of[item_id] != previous:
+                previous = question_of[item_id]
+                sheet.append(f"---\n\n# 題目 {previous}\n")
             item = content[item_id]
             sheet.append(
                 f"## {item_id}（{item['type']}）\n\n**題目**：{item['question']}\n\n**回答**：\n\n{item['answer']}\n\n**參考答案**：{item['reference_answer']}\n"
