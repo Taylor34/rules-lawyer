@@ -13,6 +13,11 @@
     dependency；agent 任務要由人在前置任務完成、確認可以開跑時再手動指派給 bot。
   - dependency：本次新建的任務，依資料中的 deps 設定前置任務
 
+2026-12-02 註：Asana 試用結束後，免費方案不能建 milestone（API 回
+「Milestones are not available for free users or guests」）。C1–C5 當初已經建立，重跑時
+只要它們還在專案內就會被略過；不在的話，建立 milestone 那一步會失敗。C2–C5 已決定不做
+（docs/plan.md 4.2），要重跑請先把 C 開頭的任務資料拿掉，或把 kind 改成 decision。
+
 冪等行為：
   - 任務編號前綴（`T00`、`C1`…）已存在於專案內（含已完成的任務）就略過，不會更新內容。
   - dependency 只對本次新建的任務設定；已存在的任務不會被動到。
