@@ -16,11 +16,12 @@
 - `error`：生成失敗，沒有回答。
 
 - 無答案題（沒有必要段落）不計入引用正確率，列在 `summary` 的 `excluded`，原因 `unanswerable`；
-  必要段落的主要位置沒有範圍的 draft 題同樣排除，原因 `no-range`。與檢索計分相同。
+  必要段落的主要位置或任一替代位置沒有範圍的 draft 題同樣排除，原因 `no-range`。
 - 引用正確率的分母是計分的題數（含 `error`、`none`）：生成失敗或不引用都不算對。
 - 另外報**引用精確度**（診斷用）：引用的段落中，和任何一個必要段落的主要或替代位置有重疊的比例。
   一題引用了正確段落、又多引用了無關段落時，引用照樣算正確，精確度會反映出來。
 - 有舊版段落的題目另外記 `cited_old`：引用的段落找到了任何一個舊版段落（門檻 1.0）。
+  主要位置或任一替代位置沒有範圍的舊版段落不列入判斷，題目照常計分。
 
 只有純函式：讀作答輸出（`answer` 或 `agent`）與評測集，不讀檔、不呼叫 API。輸出只有位置與分數，
 不含回答與段落原文。
@@ -31,7 +32,7 @@ from collections.abc import Mapping, Sequence
 from typing import Any
 
 from .evaluate import to_required
-from .schema import Dataset, Question
+from .schema import Dataset, Passage, Question
 from .scoring import THRESHOLDS, Retrieved, Span, score_passage, threshold_key
 
 CITATION_FORMAT = "rules-lawyer/citation-score@1"
@@ -83,10 +84,15 @@ def _overlaps(item: Retrieved, span: Span) -> bool:
     )
 
 
+def _has_range(passage: Passage) -> bool:
+    """段落的主要位置與每一個替代位置都有範圍（draft 的題目可以只有 label）。"""
+    return all(position.has_range for position in passage.positions)
+
+
 def _excluded_reason(question: Question) -> str | None:
     if not question.evidence:
         return "unanswerable"
-    if any(not passage.primary.has_range for passage in question.evidence):
+    if not all(_has_range(passage) for passage in question.evidence):
         return "no-range"
     return None
 
@@ -124,7 +130,7 @@ def score_result(
         old = [
             score_passage(to_required(p), cited, (PRIMARY_THRESHOLD,))
             for p in question.old.evidence
-            if p.primary.has_range
+            if _has_range(p)
         ]
         cited_old = any(p.found[PRIMARY_THRESHOLD] for p in old)
 

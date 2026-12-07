@@ -29,7 +29,7 @@ from eval.harness.summary import summarize_run
 from rules_lawyer.generation import FakeGenerator
 
 from . import fakes
-from .support import EXAMPLE
+from .support import EXAMPLE, example_text
 
 V2 = "example:rulebook:2nd@2026-01-01"
 V1 = "example:rulebook:1st@2024-03-01"
@@ -242,6 +242,58 @@ def test_unanswerable_and_no_range_are_excluded(dataset: Dataset) -> None:
         {"id": "example-002", "variant": "clear", "reason": "unanswerable"},
         {"id": "example-005", "variant": "clear", "reason": "no-range"},
     ]
+
+
+# 替代位置只有 label、沒有範圍的 draft 題（T47）：example-001 改成 draft，拿掉指定位置的範圍
+_ALT_RANGE = (
+    'start = 460\nend = 495\npage = 3\ncheck = "b815ba8c67c6"\n',
+    "page = 3\n",
+)
+_OLD_ALT_RANGE = (
+    'start = 103\nend = 133\npage = 1\ncheck = "c1204f985177"\n',
+    "page = 1\n",
+)
+
+
+def _draft_without_range(tmp_path, block: tuple[str, str]) -> Dataset:
+    old, new = block
+    text = example_text()
+    assert text.count(old) == 1
+    # draft 的位置都要有 label，舊版段落的主要位置原本沒有
+    text = (
+        text.replace(old, new)
+        .replace('status = "ready"', 'status = "draft"', 1)
+        .replace('check = "ef816bf41dbd"\n', 'check = "ef816bf41dbd"\nlabel = "舊版"\n')
+    )
+    path = tmp_path / "draft.toml"
+    path.write_text(text, encoding="utf-8")
+    return load_dataset(path)
+
+
+def test_alt_without_range_is_excluded_as_no_range(tmp_path) -> None:
+    dataset = _draft_without_range(tmp_path, _ALT_RANGE)
+    results = [
+        result("example-001", [ctx(1, V2, (100, 200))], [1]),
+        result("example-004", [ctx(1, CARDS, (0, 50))], [1]),
+    ]
+    out = score_citations(
+        dataset, report(dataset, results, statuses=["draft", "ready"])
+    )
+    assert [r["id"] for r in out["results"]] == ["example-004"]
+    assert out["summary"]["excluded"] == [
+        {"id": "example-001", "variant": "clear", "reason": "no-range"},
+    ]
+
+
+def test_old_alt_without_range_is_skipped_not_raised(tmp_path) -> None:
+    dataset = _draft_without_range(tmp_path, _OLD_ALT_RANGE)
+    # 引用蓋住舊版段落的主要位置，但這個舊版段落的替代位置沒有範圍：不列入 cited_old 的判斷
+    item = result("example-001", [ctx(1, V2, (100, 200)), ctx(2, V1, (0, 110))], [1, 2])
+    out = score_citations(dataset, report(dataset, [item], statuses=["draft", "ready"]))
+    assert out["summary"]["excluded"] == []
+    [scored] = out["results"]
+    assert scored["outcome"] == CORRECT
+    assert scored["cited_old"] is False
 
 
 def test_output_has_positions_only(dataset: Dataset) -> None:
