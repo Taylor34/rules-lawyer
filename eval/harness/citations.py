@@ -23,6 +23,9 @@
 - 有舊版段落的題目另外記 `cited_old`：引用的段落找到了任何一個舊版段落（門檻 1.0）。
   主要位置或任一替代位置沒有範圍的舊版段落不列入判斷，題目照常計分。
 
+- 作答途中中止的輸出（`aborted` 不是 null，T46）不計分，丟 `CitationError`：題目不齊。
+  已花的 token 從那份輸出的 `summary` 查。
+
 只有純函式：讀作答輸出（`answer` 或 `agent`）與評測集，不讀檔、不呼叫 API。輸出只有位置與分數，
 不含回答與段落原文。
 """
@@ -51,7 +54,21 @@ _ANSWER_FORMATS = ("rules-lawyer/answer-run@1", "rules-lawyer/agent-run@1")
 
 
 class CitationError(ValueError):
-    """作答輸出和評測集對不上，或不是 `answer`／`agent` 的輸出。"""
+    """作答輸出和評測集對不上、不是 `answer`／`agent` 的輸出，或是作答途中中止的輸出。"""
+
+
+def aborted_reason(report: Mapping[str, Any]) -> str | None:
+    """作答途中中止的輸出（T46）回傳原因；正常跑完的回傳 None。
+
+    沒有 `aborted` 欄位的舊輸出（T46 之前）當成正常跑完。`summarize` 也用這個函式。
+    """
+    aborted = report.get("aborted")
+    if aborted is None:
+        return None
+    return (
+        f"作答中止於 {aborted['id']}（{aborted['variant']}），"
+        f"輸出只有中止前完成的題目：{aborted['reason']}"
+    )
 
 
 def cited_contexts(result: Mapping[str, Any]) -> tuple[list[Retrieved], list[int]]:
@@ -167,6 +184,10 @@ def score_citations(
         raise CitationError(
             f"不是 answer 或 agent 的輸出（format 應為 {'、'.join(_ANSWER_FORMATS)}）"
         )
+    reason = aborted_reason(report)
+    if reason is not None:
+        # 題目不齊，算出來的正確率會和完整的輸出混在一起比較
+        raise CitationError(reason)
     info = report["dataset"]
     if info["sha256"] != dataset.file_sha256:
         raise CitationError(

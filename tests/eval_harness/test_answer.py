@@ -13,7 +13,14 @@ from typing import Any
 
 import pytest
 
-from eval.harness import AnswerConfig, AnswerError, Dataset, load_dataset, run_answers
+from eval.harness import (
+    AnswerAborted,
+    AnswerConfig,
+    AnswerError,
+    Dataset,
+    load_dataset,
+    run_answers,
+)
 from eval.harness.answer import ANSWER_FORMAT, default_out_name
 from eval.harness.cli import main
 from eval.harness.textlayer import TextLayer
@@ -27,7 +34,7 @@ from rules_lawyer.generation import (
 
 from . import fakes, retrievers
 from .fakes import DOC_2ND
-from .support import EXAMPLE
+from .support import EXAMPLE, FLAKY, FLAKY_SPEC, Flaky
 
 # 假評測集裡 dev、ready 的題目（與 test_loader.py 的預設選取相同）
 DEV_READY = ["example-001", "example-003", "example-004", "example-006"]
@@ -730,3 +737,218 @@ def test_cli_retriever_and_oracle_are_exclusive(capsys) -> None:
     with pytest.raises(SystemExit) as exc:
         main(["answer", str(EXAMPLE), "--adapter", "fake", *TOP_K_ARGS, "--oracle"])
     assert exc.value.code == 2
+
+
+# --- T46：作答途中中止時保留已完成題目的輸出 ---
+
+
+@pytest.fixture
+def flaky() -> Flaky:
+    FLAKY.calls = 0
+    return FLAKY
+
+
+class LayerSwitch:
+    """第一題作答之後，文字層換成 `after`：模擬作答途中取不到文字層、或文字層換了版本。"""
+
+    def __init__(self, after: Any) -> None:
+        self.after = after
+        self.answered = False
+        self.generator = FakeGenerator(self._reply)
+
+    def _reply(self, question: str, contexts: Any) -> str:
+        self.answered = True
+        return "Fake answer [1]."
+
+    def provider(self, doc: str) -> TextLayer | None:
+        return self.after(doc) if self.answered else fakes.provider(doc)
+
+
+def aborted_report(call: Any) -> dict[str, Any]:
+    with pytest.raises(AnswerAborted) as exc:
+        call()
+    report = exc.value.report
+    # 寫得成 JSON；格式字串不升版
+    json.dumps(report, ensure_ascii=False)
+    assert report["format"] == ANSWER_FORMAT
+    assert str(exc.value) == report["aborted"]["reason"]
+    return report
+
+
+def assert_only_first_completed(report: dict[str, Any]) -> None:
+    assert ids(report) == ["example-001"]
+    assert sorted(report["aborted"]) == ["id", "reason", "variant"]
+    assert report["aborted"]["id"] == "example-003"
+    assert report["aborted"]["variant"] == "clear"
+    summary = report["summary"]
+    # questions 維持選到的總題數；其餘只統計已完成的題目
+    assert summary["questions"] == len(DEV_READY)
+    assert (summary["answers"], summary["errors"]) == (1, 0)
+    assert summary["prompt_tokens"] == report["results"][0]["prompt_tokens"] > 0
+
+
+def test_aborted_bad_retriever_results_keep_completed(
+    dataset: Dataset, flaky: Flaky
+) -> None:
+    generator = FakeGenerator()
+    report = aborted_report(lambda: run_top_k(dataset, generator, retrieve=flaky))
+    assert_only_first_completed(report)
+    assert "檢索結果格式不對" in report["aborted"]["reason"]
+    # 中止的那一題沒有送出請求
+    assert len(generator.calls) == 1
+
+
+def test_aborted_top_k_missing_text_layer_keeps_completed(dataset: Dataset) -> None:
+    switch = LayerSwitch(lambda doc: None)
+    report = aborted_report(
+        lambda: run_answers(
+            dataset,
+            switch.generator,
+            AnswerConfig(**top_k_config()),
+            retrieve=retrievers.lexical,
+            text_layers=switch.provider,
+            now=lambda: FIXED_NOW,
+        )
+    )
+    assert_only_first_completed(report)
+    assert "取不到文件" in report["aborted"]["reason"]
+    assert len(switch.generator.calls) == 1
+
+
+def _shifted(doc: str) -> TextLayer | None:
+    layer = fakes.LAYERS.get(doc)
+    return None if layer is None else TextLayer(doc=doc, text="x" + layer.text)
+
+
+def _short(doc: str) -> TextLayer | None:
+    layer = fakes.LAYERS.get(doc)
+    return None if layer is None else TextLayer(doc=doc, text=layer.text[:300])
+
+
+@pytest.mark.parametrize(
+    ("after", "message"),
+    [
+        (lambda doc: None, "取不到文件"),
+        (_short, "範圍超出文字層長度"),
+        (_shifted, "check 與文字層不符"),
+    ],
+    ids=["missing-layer", "out-of-range", "check-mismatch"],
+)
+def test_aborted_oracle_text_layer_mismatch_keeps_completed(
+    dataset: Dataset, after: Any, message: str
+) -> None:
+    switch = LayerSwitch(after)
+    report = aborted_report(
+        lambda: run_oracle(dataset, switch.generator, text_layers=switch.provider)
+    )
+    assert_only_first_completed(report)
+    assert message in report["aborted"]["reason"]
+    assert len(switch.generator.calls) == 1
+
+
+def test_aborted_records_the_variant_being_answered(
+    dataset: Dataset, flaky: Flaky
+) -> None:
+    """同一題的前一個查詢版本已經作答，照樣留在 results。"""
+    report = aborted_report(
+        lambda: run_answers(
+            dataset,
+            FakeGenerator(),
+            AnswerConfig(**top_k_config(variants=("clear", "vague"))),
+            retrieve=flaky,
+            text_layers=fakes.provider,
+            now=lambda: FIXED_NOW,
+        )
+    )
+    assert [(r["id"], r["variant"]) for r in report["results"]] == [
+        ("example-001", "clear")
+    ]
+    assert report["aborted"]["id"] == "example-001"
+    assert report["aborted"]["variant"] == "vague"
+
+
+def test_aborted_is_none_when_run_completes(dataset: Dataset) -> None:
+    assert run(dataset)["aborted"] is None
+    assert run_top_k(dataset)["aborted"] is None
+    assert run_oracle(dataset)["aborted"] is None
+
+
+def test_aborted_on_first_question_has_no_results(dataset: Dataset) -> None:
+    report = aborted_report(lambda: run_top_k(dataset, retrieve=Flaky(bad_call=1)))
+    assert report["results"] == []
+    assert report["aborted"]["id"] == "example-001"
+    summary = report["summary"]
+    assert (summary["questions"], summary["answers"]) == (len(DEV_READY), 0)
+    assert summary["prompt_tokens"] is None
+
+
+def test_cli_answer_aborted_writes_completed_and_exits_2(
+    tmp_path, capsys, flaky: Flaky
+) -> None:
+    out = tmp_path / "a.json"
+    args = ["--retriever", FLAKY_SPEC, "--top-k", "3", "--text-layers", PROVIDER]
+    code = main(["answer", str(EXAMPLE), "--adapter", "fake", "--out", str(out), *args])
+    assert code == 2
+    report = json.loads(out.read_text(encoding="utf-8"))
+    assert ids(report) == ["example-001"]
+    assert report["aborted"]["id"] == "example-003"
+    err = capsys.readouterr().err
+    assert "作答中止於 example-003（clear）" in err
+    assert "無法作答" not in err
+
+
+def test_cli_e2e_aborted_writes_answers_but_no_report(
+    tmp_path, capsys, flaky: Flaky
+) -> None:
+    out = tmp_path / "a.json"
+    e2e = tmp_path / "e2e.json"
+    args = ["--retriever", FLAKY_SPEC, "--top-k", "3", "--text-layers", PROVIDER]
+    code = main(
+        [
+            "e2e",
+            str(EXAMPLE),
+            "--adapter",
+            "fake",
+            "--out",
+            str(out),
+            "--report",
+            str(e2e),
+            *args,
+        ]
+    )
+    assert code == 2
+    assert json.loads(out.read_text(encoding="utf-8"))["aborted"]["id"] == "example-003"
+    assert not e2e.exists()
+    assert "不做引用計分" in capsys.readouterr().err
+
+
+def test_cli_cite_and_summarize_reject_aborted_output(
+    tmp_path, capsys, flaky: Flaky
+) -> None:
+    out = tmp_path / "a.json"
+    args = ["--retriever", FLAKY_SPEC, "--top-k", "3", "--text-layers", PROVIDER]
+    assert (
+        main(["answer", str(EXAMPLE), "--adapter", "fake", "--out", str(out), *args])
+        == 2
+    )
+    capsys.readouterr()
+
+    assert main(["cite", str(EXAMPLE), str(out)]) == 2
+    err = capsys.readouterr().err
+    assert "無法計分" in err and "中止於 example-003" in err
+
+    assert main(["summarize", str(out)]) == 2
+    err = capsys.readouterr().err
+    assert "無法彙總" in err and "中止於 example-003" in err
+
+
+def test_cli_accepts_old_output_without_aborted(tmp_path) -> None:
+    """T46 之前的輸出沒有 aborted 欄位，當成正常跑完。"""
+    out = tmp_path / "a.json"
+    base = ["answer", str(EXAMPLE), "--adapter", "fake", "--out", str(out)]
+    assert main([*base, *TOP_K_ARGS]) == 0
+    report = json.loads(out.read_text(encoding="utf-8"))
+    del report["aborted"]
+    out.write_text(json.dumps(report, ensure_ascii=False), encoding="utf-8")
+    assert main(["cite", str(EXAMPLE), str(out)]) == 0
+    assert main(["summarize", str(out)]) == 0

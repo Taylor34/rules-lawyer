@@ -39,6 +39,7 @@ from .answer import (
     DEFAULT_STATUSES,
     ORACLE,
     TOP_K,
+    AnswerAborted,
     AnswerConfig,
     AnswerError,
     default_out_name,
@@ -719,6 +720,9 @@ def _generator_config(args: argparse.Namespace) -> dict[str, Any]:
 def _run_answer(args: argparse.Namespace) -> int:
     try:
         _, report = _answer_report(args)
+    except AnswerAborted as aborted:
+        _write_aborted(aborted, args.out, _print_answer_summary)
+        return EXIT_USAGE
     except _ANSWER_ERRORS as error:
         print(f"無法作答：{error}", file=sys.stderr)
         return EXIT_USAGE
@@ -729,7 +733,33 @@ def _run_answer(args: argparse.Namespace) -> int:
     return EXIT_INVALID if report["summary"]["errors"] else EXIT_OK
 
 
-# 作答開始前的參數、設定與檢索器錯誤：一題都還沒問，結束碼 2
+def _write_aborted(
+    aborted: AnswerAborted,
+    out: Path | None,
+    print_summary: Callable[[dict[str, Any]], None],
+) -> None:
+    """作答途中中止（T46）：照常寫出已完成題目的輸出，印出中止的題目與原因。"""
+    report = aborted.report
+    path = out or ANSWER_OUT_DIR / default_out_name(report)
+    _write_json(report, path)
+    print_summary(report)
+    where = report["aborted"]
+    print(
+        f"作答中止於 {where['id']}（{where['variant']}）：{where['reason']}",
+        file=sys.stderr,
+    )
+    print(
+        "已完成題目的輸出照常寫出（aborted 欄位記下中止的位置）；"
+        "cite 與 summarize 不接受這份輸出，已花的 token 看它的 summary。",
+        file=sys.stderr,
+    )
+
+
+# 結束碼 2、不寫輸出檔的錯誤。大多是作答開始前的參數、設定與載入錯誤，這時一題都還沒問。
+# 不全是：作答途中的設定問題（檢索結果格式不對、取不到文字層、範圍或 check 不符）由 runner
+# 轉成 AnswerAborted（AnswerError 的子類別），呼叫端要在這組之前先接住它，寫出已完成題目的
+# 輸出（T46）；檢索器或文字層在作答途中丟出的其他 OSError、ValueError 仍會落到這裡，
+# 那時前面的題目已經問過，但不寫輸出檔
 _ANSWER_ERRORS = (
     _UsageError,
     OSError,
@@ -792,10 +822,15 @@ def _run_e2e(args: argparse.Namespace) -> int:
     """作答、引用計分、彙總。作答的結束碼規則與 answer 相同。
 
     引用計分或彙總出錯時結束碼 2（與 cite 相同），作答輸出已經寫出，保留。
+    作答途中中止時（T46）作答輸出照寫，不做引用計分、不寫 e2e 報告，結束碼 2。
     """
     try:
         _check_prices(args)
         dataset, report = _answer_report(args)
+    except AnswerAborted as aborted:
+        _write_aborted(aborted, args.out, _print_answer_summary)
+        print("作答中止，不做引用計分、不寫 e2e 報告。", file=sys.stderr)
+        return EXIT_USAGE
     except _ANSWER_ERRORS as error:
         print(f"無法作答：{error}", file=sys.stderr)
         return EXIT_USAGE
@@ -920,6 +955,9 @@ def _run_agent(args: argparse.Namespace) -> int:
         report = run_agent(
             dataset, agent, config, retrieve=retrieve, text_layers=provider
         )
+    except AnswerAborted as aborted:
+        _write_aborted(aborted, args.out, _print_agent_summary)
+        return EXIT_USAGE
     except (
         _UsageError,
         OSError,

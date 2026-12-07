@@ -8,8 +8,10 @@ T40 的三組對照共用同一批題目與同一個檢索設定：
   把檢索器與文字層包成 agent 的檢索工具、逐題記錄與彙總。
 
 - 檢索工具每次呼叫都用模型給的查詢字串查 `retrieve`，回傳前 `top_k` 名（與「固定一次檢索」
-  的 `--top-k` 相同），原文由文字層取出。檢索結果格式不對、取不到文字層是設定問題，整次丟
-  `AnswerError`，和 `answer` 一樣。
+  的 `--top-k` 相同），原文由文字層取出。檢索結果格式不對、取不到文字層是設定問題，停止作答，
+  和 `answer` 一樣丟 `AnswerAborted`（T46）：`report` 是已完成題目的輸出，`aborted` 記下中止的
+  題目、查詢版本與原因。中止的那一題在中止前已經送出的回合（已花的 token）不記錄：
+  錯誤發生在 agent 迴圈的中途，迴圈沒有把已完成的回合交回來。
 - 輸出格式 `rules-lawyer/agent-run@1`。逐題的欄位是 `answer` 的欄位（`answer-run@1`）再加上
   agent 特有的欄位，兩種輸出才能逐題比較：
   - `latency_s` 只含模型請求（各回合加總），檢索耗時另記在 `retrieval_latency_s`。
@@ -42,8 +44,10 @@ from .answer import (
     DEFAULT_ANSWER_VARIANTS,
     DEFAULT_STATUSES,
     TOP_K,
+    AnswerAborted,
     AnswerConfig,
     AnswerError,
+    aborted_json,
     check_generator,
 )
 from .evaluate import VARIANTS, Retriever, config_hash, dataset_info
@@ -276,7 +280,10 @@ def run_agent(
     text_layers: TextLayerProvider,
     now: Callable[[], dt.datetime] | None = None,
 ) -> dict[str, Any]:
-    """逐題讓 agent 作答，回傳可序列化成 JSON 的結果。"""
+    """逐題讓 agent 作答，回傳可序列化成 JSON 的結果。
+
+    檢索工具遇到設定問題時停止作答，丟 `AnswerAborted`（見模組說明）。
+    """
     description = agent.describe()
     sampling = check_generator(description)
     settings = config.to_json(description)
@@ -284,6 +291,7 @@ def run_agent(
 
     results: list[dict[str, Any]] = []
     skipped: list[dict[str, str]] = []
+    aborted: dict[str, Any] | None = None
     for question in questions:
         for variant in config.variants:
             text = getattr(question, VARIANTS[variant])
@@ -296,6 +304,9 @@ def run_agent(
             except GenerationError as error:
                 # AgentRunError 帶著失敗前的回合與呼叫；其他 GenerationError 沒有
                 outcome = _failed_json(error, search)
+            except AnswerError as error:
+                aborted = aborted_json(question.id, variant, error)
+                break
             results.append(
                 {
                     "id": question.id,
@@ -306,9 +317,11 @@ def run_agent(
                     **outcome,
                 }
             )
+        if aborted is not None:
+            break
 
     clock = now or (lambda: dt.datetime.now(dt.UTC))
-    return {
+    report = {
         "format": AGENT_FORMAT,
         "created_at": clock().isoformat(timespec="seconds"),
         "system": config.system,
@@ -318,9 +331,13 @@ def run_agent(
         "generator": dict(description),
         "config": settings,
         "config_hash": config_hash(settings),
+        "aborted": aborted,
         "summary": summarize_agent(len(questions), results, skipped),
         "results": results,
     }
+    if aborted is not None:
+        raise AnswerAborted(aborted["reason"], report)
+    return report
 
 
 def _stats(values: list[float]) -> dict[str, float | None]:
