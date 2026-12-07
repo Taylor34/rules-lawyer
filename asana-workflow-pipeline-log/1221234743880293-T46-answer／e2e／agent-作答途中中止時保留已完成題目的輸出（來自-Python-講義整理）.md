@@ -103,3 +103,76 @@ PR #118 的 CI：`pytest 與 ruff` pass、`受保護路徑檢查` pass。
 ### 未完成與假設
 - 無未完成項目。
 - 本機另跑了整個 repo 的 `uv run pytest -q`（不在 AC 範圍）：`1367 passed, 17 deselected in 202.95s`。
+
+## 2. 🔍 Verifier — 2026-12-07 22:59
+
+- branch：fix/1221234743880293-abort-keep-outputs
+- 驗證的 commit：f8ee37a8778ba23e66e3d6adf13086fbf93ee028（程式的 commit 是 5a74d79）
+- RESULT：PASS
+
+### 摘要
+通過 12/12 項，⚠️ 0 項，❌ 0 項。LOG 與 AC1–AC11 都照卡上字面執行或檢視過，全部成立。
+
+### 情境判定
+Context B：首次提交 — 任務上只有一則 🤖 Handling Agent 的交付評論，沒有先前的驗證報告。首次送驗，全部驗收條件與固定驗證項目都驗。
+
+### 驗證報告
+LOG ✅ 任務 log 連結
+   - 驗證方式：process — 評論的【詳細紀錄】是 GitHub 網址（commit f8ee37a）＋「第 1 段」；`git cat-file -e f8ee37a…:<log 檔>` 成功；檔裡第 1 段是「🤖 Handler（首次處理）」。
+
+AC1 ✅
+   - 證據（照卡上指令，工作目錄乾淨、temp/t46 重新產生）：
+     ```
+     作答中止於 example-003（clear）：questions[example-003] 的檢索結果格式不對：第 1 筆結果缺少欄位：rank, doc, spans, tokens
+     exit=2
+     ['example-001'] example-003 ['id', 'reason', 'variant'] True
+     ```
+   - 補查：ac1.json 的 summary 是 questions 4、answers 1、prompt_tokens 191、completion_tokens 9。
+
+AC2 ✅
+   - 證據：兩行都是 `1`。實際訊息：「無法計分：作答中止於 example-003（clear），輸出只有中止前完成的題目：…」（結束碼 2）、「無法彙總：temp/t46/ac1.json：作答中止於 example-003（clear），…」（結束碼 2）。
+
+AC3 ✅
+   - 證據：`exit=0`，最後一行 `4 None rules-lawyer/answer-run@1`。
+
+AC4 ✅
+   - 證據：`cite=0`、`summarize=0`。
+
+AC5 ✅
+   - 證據：`exit=2`、`answers=0`、`report=1`。e.json 的 aborted.id 是 example-003。
+
+AC6 ✅
+   - 證據：`exit=2`，最後一行 `['example-001'] example-003 rules-lawyer/agent-run@1`。
+
+AC7 ✅
+   - 證據：`16 passed, 86 deselected in 1.36s`。`--collect-only` 列出 answer 的三種原因：`test_aborted_bad_retriever_results_keep_completed`（檢索結果格式）、`test_aborted_top_k_missing_text_layer_keeps_completed`（取不到文字層）、`test_aborted_oracle_text_layer_mismatch_keeps_completed[missing-layer|out-of-range|check-mismatch]`（範圍或 check 不符）；agent 4 個（`test_aborted_agent_*`、`test_aborted_output_is_rejected_by_summarize_run`）。
+
+AC8 ✅
+   - 證據：`467 passed in 3.33s`（大於 451，沒有 failed）。
+
+AC9 ✅
+   - 驗證方式：doc — 讀 `git diff origin/develop...HEAD -- eval/harness/README.md`，並與程式、實際輸出比對。
+   - 四件事的位置：
+     - aborted 欄位（null／三個鍵）：第 256 行（answer 輸出表），agent 第 350 行「含 aborted」。對照 `answer.py` 的 `aborted_json` 回傳 id、variant、reason；AC1、AC3 的實際輸出相符。
+     - 結束碼 2 的兩種：answer 第 226–228 行、agent 第 330 與 348 行、e2e 第 452 行（三種：多一種計分出錯）。對照 `cli.py` 的 `_run_answer`、`_run_e2e`、`_run_agent` 先接 `AnswerAborted` 寫檔再回 `EXIT_USAGE`；AC1、AC5、AC6 的實際結果相符。
+     - cite 與 summarize 不接受：第 229、378–379、412–413 行。README 寫的 stderr 字樣（「無法計分：作答中止於 <ID>（<版本>）…」「無法彙總：<檔案>：作答中止於…」）與 AC2 補查的實際輸出一致。
+     - agent 中止那一題的 token 不記錄：第 331 行。對照 `agent_runs.py` 的 `except AnswerError` 只記 `aborted_json`、直接 break，不把該題加進 results。
+   - 其他改到的敘述：第 263 行「summary 只統計已完成的題目，questions 仍是選到的總題數」與 ac1.json（questions 4、answers 1）相符；第 265 行「`run_answers` 丟 `AnswerAborted`（`AnswerError` 的子類別），例外的 report…」與 `answer.py` 相符。沒有發現與程式不符的敘述。
+
+AC10 ✅
+   - 證據：`eval/harness/cli.py` 第 758–762 行，`_ANSWER_ERRORS` 上方的註解寫「大多是作答開始前的…，這時一題都還沒問。不全是：作答途中的設定問題…由 runner 轉成 AnswerAborted…；…其他 OSError、ValueError 仍會落到這裡，那時前面的題目已經問過，但不寫輸出檔」。與程式相符：`_ANSWER_ERRORS` 含 OSError、ValueError，三個指令都在它之前先接 `AnswerAborted`。
+
+AC11 ✅
+   - 證據：`uv run ruff check .` → `All checks passed!`，結束碼 0。
+
+卡上其他要求的補查（不另列項目）：
+- `gh pr checks 118`：「pytest 與 ruff」pass、「受保護路徑檢查」pass；PR base 是 develop、狀態 OPEN。
+- `git diff --name-only origin/develop...HEAD` 沒有 eval/dataset/、tests/golden/、notebooks/、temp/、retrievers.py、example.toml。
+- commit 5a74d79 有 `Asana-Task: 1221234743880293` trailer。
+- 驗證全程用 `--adapter fake`，沒有呼叫付費 API。
+
+### 結論
+驗收條件全部成立，沒有要修正的項目。卡上未指定的選型（例外帶出 report、中止的粒度到查詢版本等 5 項）都是可逆的，列在第 1 段的決策紀錄與 PR 備註，請審 PR 時一併看。
+
+### IceBox 建議
+無（這一輪沒有新的發現；Handler 開的那一個見第 1 段）
