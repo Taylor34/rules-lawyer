@@ -9,6 +9,8 @@
 - 成本：有給單價（美元／百萬 token）時才算，`prompt_tokens × input + completion_tokens × output`。
   thinking 的 token 已算在 `completion_tokens`。快取 token 不是 0 時要依快取單價另外核算，
   所以另外列出 `cache_tokens`。
+- 作答途中中止的輸出（`aborted` 不是 null，T46）不彙總，丟 `SummaryError`：題目不齊，
+  和完整的輸出並排會誤導。已花的 token 直接看那份輸出的 `summary`。
 """
 
 from collections.abc import Mapping
@@ -16,12 +18,13 @@ from typing import Any
 
 from .agent_runs import AGENT_FORMAT
 from .answer import ANSWER_FORMAT, CLOSED_BOOK, ORACLE, TOP_K
+from .citations import aborted_reason
 
 FORMATS = (ANSWER_FORMAT, AGENT_FORMAT)
 
 
 class SummaryError(ValueError):
-    """不是 `answer` 或 `agent` 的輸出。"""
+    """不是 `answer` 或 `agent` 的輸出，或是作答途中中止的輸出。"""
 
 
 def _sum_detail(results: list[Mapping[str, Any]], key: str) -> int | None:
@@ -52,6 +55,9 @@ def summarize_run(
         raise SummaryError(
             f"不是 answer 或 agent 的輸出（format 應為 {'、'.join(FORMATS)}）"
         )
+    reason = aborted_reason(report)
+    if reason is not None:
+        raise SummaryError(reason)
     summary = report["summary"]
     results = report["results"]
     ok = [r for r in results if r["error"] is None]

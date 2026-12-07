@@ -223,7 +223,10 @@ uv run python -m eval.harness answer tests/eval_harness/fixtures/example.toml \
 | `--out` | 輸出檔案；沒給就寫到 `data/answers/<系統>_<評測集名稱>-<版本>_<split>_<設定雜湊前 12 碼>.json` |
 
 - **temperature 與 seed 一律固定**：指令列與設定檔都沒給時用預設值，並明確傳給 adapter。生成器的 `describe()["params"]` 沒有回報這兩個值時直接拒絕，一題都不問。唯一的例外是宣告不支援自訂取樣的 adapter，見下方「雲端 adapter」。
-- 彙總印到 stderr。結束碼：`0` 全部答完；`1` 有題目生成失敗（輸出照寫，該題的 `error` 有訊息）；`2` 參數錯誤、評測集沒通過檢查、生成器設定不對、檢索結果格式不對、取不到文字層，或對照組的位置與文字層的 `check` 不符（文字層不是標註時的版本）。
+- 彙總印到 stderr。結束碼：`0` 全部答完；`1` 有題目生成失敗（輸出照寫，該題的 `error` 有訊息）；`2` 有兩種，看有沒有輸出檔來分：
+  - **一題都還沒問、沒有輸出檔**：作答開始前的錯誤，例如參數錯誤、評測集沒通過檢查、生成器設定不對、載入不了檢索器或文字層。stderr 印「無法作答：原因」。
+  - **作答途中中止、有輸出檔**（T46）：作答到一半遇到設定問題，包括檢索結果格式不對、取不到文件的文字層、對照組的範圍超出文字層或 `check` 與文字層不符（文字層不是標註時的版本）。停止作答，把已完成的題目照常寫進輸出檔，`aborted` 記下中止的題目、查詢版本與原因（見下方輸出的 `aborted` 欄位），stderr 印「作答中止於 <題目 ID>（<查詢版本>）：原因」。前面的題目已經呼叫過生成器，已花的 token 記在這份輸出的 `summary`。
+- **中止的輸出不能拿去計分與彙總**：`cite` 與 `summarize` 遇到 `aborted` 不是 `null` 的輸出一律拒絕（結束碼 `2`），因為題目不齊，和完整的輸出並排比較會誤導。修正設定後重跑整份。
 - **對照組不作答的題目**：沒有必要段落的題目（無答案題，`reason` 為 `unanswerable`），以及必要段落的主要位置沒有範圍的 draft 題（`no-range`），列在 `summary.excluded`，不交給生成器。改成閉卷作答會換成另一種 prompt，就不是同一個對照組了。
 - 輸出含模型的回答，可能帶出語料內容，**只能放 `data/`**；`experiments/` 只寫輸出的位置與設定雜湊。
 
@@ -250,11 +253,16 @@ uv run python -m eval.harness answer tests/eval_harness/fixtures/example.toml \
 | `model`、`sampling` | model ID，以及 `temperature`、`seed`；不支援自訂取樣的 adapter 是 `{"custom_sampling": false}` |
 | `generator` | 生成器的 `describe()`：adapter、model、全部參數、prompt 版本 |
 | `config`、`config_hash` | 這次執行的設定（系統、生成器、split、查詢版本、狀態；簡易生成與對照組另有 `contexts`：來源、檢索器與參數、k、文字層）與它的 sha256。閉卷的設定內容與 T29 之前相同，雜湊不變 |
+| `aborted` | 正常跑完是 `null`。作答途中中止時（T46）是物件，有三個鍵：`id`（中止的題目）、`variant`（中止時正要作答的查詢版本）、`reason`（錯誤訊息）。中止的那一筆（題目與查詢版本）不列入 `results`，同一題前面已答完的查詢版本照樣保留。沒有這個欄位的舊輸出檔（T46 之前）當成正常跑完。格式字串不因此升版 |
 | `summary` | 題數、回答數、失敗數、略過的題目（`skipped`）、對照組不作答的題目（`excluded`）、到達生成上限的題數、token 總數、延遲（總和、平均、中位數、最大）；`retrieval_latency_s`：簡易生成的檢索耗時（總和、平均、中位數、最大），閉卷與對照組是 `null`（T41 新增） |
 | `results[]` | 逐題：`id`、`type`、`status`、`variant`、`question`（送給生成器的題目）、`contexts`（放進 prompt 的段落，見下）、`answer`、`citations`（回答裡引用到的段落編號，依第一次出現的順序）、`finish_reason`、`prompt_tokens`、`completion_tokens`、`latency_s`（只含生成）、`retrieval_latency_s`（簡易生成每題檢索的牆鐘時間，閉卷與對照組是 `null`；T41 新增）、`usage_detail`（adapter 特有的細項）、`error` |
 | `results[].contexts[]` | 依 prompt 裡的順序：`marker`（prompt 裡的編號 `[n]`）、`doc`、`spans`（`[[start, end], …]`）、`rank` 與 `tokens`（簡易生成：檢索器給的排名與 token 數；對照組是 `null`）、`evidence`（對照組：第幾個必要段落；簡易生成是 `null`）。不含原文 |
 
 輸出不含參考答案與判定要點，評分時另外對照評測集。拿不到的 token 數是 `null`，彙總遇到 `null` 就不加總。
+
+中止的輸出（`aborted` 不是 `null`）的 `summary` 只統計已完成的題目：`questions` 仍是選到的總題數，`answers`、`errors`、token、延遲只算 `results` 裡的題目。
+
+在程式裡，作答途中中止時 `run_answers` 丟 `AnswerAborted`（`AnswerError` 的子類別），例外的 `report` 就是上面那份已完成題目的輸出；要保留已花的用量就把它寫出。作答開始前的錯誤仍然是一般的 `AnswerError`，沒有 `report`。
 
 在程式裡使用：
 
@@ -319,7 +327,8 @@ uv run python -m eval.harness agent tests/eval_harness/fixtures/example.toml \
   - **沒有 GPU**：不會停。bge-m3 與 reranker 改在 CPU 上跑，結束碼照常，但每次檢索要幾十秒（示範評測集 4 題實測平均約 37 秒），dev 全部跑完會很久。開跑前先用 `nvidia-smi` 確認 GPU 看得到。
   - agent 組的檢索發生在模型要求之後，所以上面兩種停下來的情況，停之前已經送出第一題的第一回合請求；`answer` 先檢索再生成，停下來時沒有送出請求。
   - 所以結束碼 `1` 有兩種意思：有輸出檔時是有題目失敗；沒有輸出檔、stderr 是 traceback 時是檢索器的環境沒有準備好。
-- 結束碼 `2` 的設定問題：檢索結果格式不對，或 `--text-layers` 取不到檢索到的段落原文（檢索器本身跑得起來、但文字層和它對不上），整次停下來，不寫輸出檔。單題的 API 錯誤不中斷，該題記錯誤訊息，失敗前已完成的回合與檢索照樣記錄。
+- 結束碼 `2` 的設定問題：檢索結果格式不對，或 `--text-layers` 取不到檢索到的段落原文（檢索器本身跑得起來、但文字層和它對不上）。和 `answer` 一樣停止作答，已完成的題目照常寫進輸出檔，`aborted` 記下中止的位置（T46，欄位同 `answer`）；`cite` 與 `summarize` 不接受這份輸出。單題的 API 錯誤不中斷，該題記錯誤訊息，失敗前已完成的回合與檢索照樣記錄。
+- **已知限制：中止的那一題已花的 token 不記錄**。agent 組的檢索發生在模型要求之後，中止時那一題至少已經送出一個回合，但錯誤發生在 agent 迴圈的中途，那些回合不會交回來，所以輸出的 token 只有已完成的題目。用付費 API 時，那一題的花費只看得到 Console 的數字。
 
 | 參數 | 說明 |
 |---|---|
@@ -336,9 +345,9 @@ uv run python -m eval.harness agent tests/eval_harness/fixtures/example.toml \
 | `--text-layers 模組:函式` | 文字層（必填）；真實語料用 `scripts.text_layers:provider` |
 | `--out` | 輸出檔案；沒給就寫到 `data/answers/agent_<評測集名稱>-<版本>_<split>_<設定雜湊前 12 碼>.json` |
 
-結束碼與 `answer` 相同：`0` 全部答完；`1` 有題目失敗；`2` 參數或設定錯誤。
+結束碼與 `answer` 相同：`0` 全部答完；`1` 有題目失敗；`2` 參數或設定錯誤，分成「一題都還沒問、沒有輸出檔」與「作答途中中止、有輸出檔（`aborted` 記下中止的位置）」兩種，見 `answer`。
 
-輸出（JSON，`format` 為 `rules-lawyer/agent-run@1`）的頂層欄位與 `answer` 相同（`system` 是 `agent`，`config.contexts.mode` 是 `agent`，`generator.params` 另有 `tool_choice`、`max_tool_calls`，`generator` 另有 `agent_prompt_version`、`tool`）。逐題（`results[]`）的欄位是 `answer` 的欄位再加上下表；同名欄位的意思有差異的也列在這裡：
+輸出（JSON，`format` 為 `rules-lawyer/agent-run@1`）的頂層欄位與 `answer` 相同（含 `aborted`；`system` 是 `agent`，`config.contexts.mode` 是 `agent`，`generator.params` 另有 `tool_choice`、`max_tool_calls`，`generator` 另有 `agent_prompt_version`、`tool`）。逐題（`results[]`）的欄位是 `answer` 的欄位再加上下表；同名欄位的意思有差異的也列在這裡：
 
 | 欄位 | 內容 |
 |---|---|
@@ -366,7 +375,8 @@ uv run python -m eval.harness summarize data/answers/<不檢索>.json data/answe
 - 欄位：`system`、`model`、`effort`、`max_tool_calls`、評測集版本與 sha256、`config_hash`、題數、回答、失敗、拒答、到達生成上限、達到工具呼叫上限的題數（agent）、token（prompt、completion、thinking、快取）、模型延遲、檢索耗時（agent 與 T41 之後的簡易生成有；閉卷、對照組與 T41 之前的 `answer` 輸出是 `null`）、平均檢索次數、成本。
 - 平均檢索次數：閉卷 `0`、固定一次檢索 `1`、agent 是逐題實際執行次數的平均；正確段落對照組不算檢索，記成 `null`。
 - `--input-price`、`--output-price`（美元／百萬 token）兩個都給才算成本：`prompt_tokens × input + completion_tokens × output`（thinking 已算在 completion 裡）。`cache_tokens` 不是 0 時要依快取單價另外核算。
-- 結束碼：`0` 成功；`2` 檔案不是 `answer` 或 `agent` 的輸出、不是合法的 JSON，或單價只給一個。
+- **不接受作答途中中止的輸出**（`aborted` 不是 `null`，T46）：stderr 印「無法彙總：<檔案>：作答中止於 <題目 ID>（<查詢版本>）…」，結束碼 `2`。題目不齊，和完整的輸出並排會誤導；已花的 token 直接看那份輸出的 `summary`。沒有 `aborted` 欄位的舊輸出當成正常跑完。
+- 結束碼：`0` 成功；`2` 檔案不是 `answer` 或 `agent` 的輸出、是作答途中中止的輸出、不是合法的 JSON，或單價只給一個。
 
 ## 引用計分：`cite`
 
@@ -399,7 +409,8 @@ uv run python -m eval.harness cite tests/eval_harness/fixtures/example.toml data
 - **引用精確度**（`precision`，診斷用）：引用的段落中，和任何必要段落的主要或替代位置有重疊的比例。引用了正確段落、又多引用無關段落時，引用照樣算正確，精確度會變低。
 - **舊版段落**（`cited_old`）：有舊版段落的題目，記引用的段落是否找到任何一個舊版段落（門檻 1.0），用來看「引用了舊版」。主要位置或任一替代位置沒有範圍的舊版段落不列入判斷，題目照常計分。
 - 評測集的 sha256 要和作答輸出記錄的相同（ADR-0001 第 10 節），題目依作答輸出的 split 與狀態選取；作答輸出的題目不在評測集裡時拒絕。
-- 結束碼：`0` 成功；`2` 不是 `answer` 或 `agent` 的輸出、sha256 不符、題目對不上、不是合法的 JSON，或單價只給一個。
+- **不接受作答途中中止的輸出**（`aborted` 不是 `null`，T46）：stderr 印「無法計分：作答中止於 <題目 ID>（<查詢版本>）…」，結束碼 `2`。題目不齊，算出來的正確率不能和完整的輸出比較；已花的 token 看那份輸出的 `summary`。沒有 `aborted` 欄位的舊輸出當成正常跑完。
+- 結束碼：`0` 成功；`2` 不是 `answer` 或 `agent` 的輸出、是作答途中中止的輸出、sha256 不符、題目對不上、不是合法的 JSON，或單價只給一個。
 
 輸出（JSON，`format` 為 `rules-lawyer/e2e-run@1`，和 `e2e` 相同）。`--report` 沒給時寫到 stdout，結果表的 Markdown 列印到 stderr：
 
@@ -438,7 +449,7 @@ uv run python -m eval.harness e2e tests/eval_harness/fixtures/example.toml --ada
 
 - 生成器用設定切換，不改程式：`--adapter`、`--model` 或 `--generator-config`（同 `answer`）。雲端 adapter 的前提與花費見上方「雲端 adapter」。
 - 作答與設定雜湊和 `answer` 相同：同樣的參數用 `answer` 跑再用 `cite` 計分，得到的是同一種輸出。
-- 結束碼同 `answer`：`0` 全部答完；`1` 有題目生成失敗（兩份輸出照寫）；`2` 參數或設定錯誤（不寫任何輸出），或引用計分與彙總出錯（stderr 印「無法計分：原因」，不寫 `--report`；這時作答輸出已經寫出，保留，修正後可以用 `cite` 重新計分）。
+- 結束碼同 `answer`：`0` 全部答完；`1` 有題目生成失敗（兩份輸出照寫）；`2` 有三種：一題都還沒問的參數或設定錯誤（不寫任何輸出）；作答途中中止（T46，作答輸出照寫、`aborted` 記下中止的位置，不做引用計分、不寫 `--report`）；或引用計分與彙總出錯（stderr 印「無法計分：原因」，不寫 `--report`；這時作答輸出已經寫出，保留，修正後可以用 `cite` 重新計分）。
 - 引用計分排除的題目（`unanswerable`、`no-range`）同 `cite`：必要段落的主要位置或任一替代位置沒有範圍的 draft 題列為 `no-range`，不讓一題不完整的資料使整份無法計分。
 - `--split test` 和 `answer` 一樣必須明確指定，並在 stderr 提醒把這次執行記進實驗紀錄（ADR-0001 第 6 節）。test 只跑一次。
 - agent 組用 `agent` 作答後，再用 `cite` 計分。

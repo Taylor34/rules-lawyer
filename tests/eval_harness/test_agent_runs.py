@@ -17,9 +17,9 @@ import pytest
 
 from eval.harness import AnswerConfig, Dataset, load_dataset, run_answers
 from eval.harness.agent_runs import AGENT_FORMAT, AgentRunConfig, run_agent
-from eval.harness.answer import AnswerError, default_out_name
+from eval.harness.answer import AnswerAborted, AnswerError, default_out_name
 from eval.harness.cli import main
-from eval.harness.summary import summarize_run
+from eval.harness.summary import SummaryError, summarize_run
 from rules_lawyer.generation import (
     AnthropicAgent,
     FakeGenerator,
@@ -34,7 +34,7 @@ from rules_lawyer.generation.agent import (
 from rules_lawyer.generation.fake import FAKE_OUTPUT_TOKENS, FAKE_THINKING_TOKENS
 
 from . import fakes, retrievers
-from .support import EXAMPLE
+from .support import EXAMPLE, FLAKY, FLAKY_SPEC, Flaky
 
 DEV_READY = ["example-001", "example-003", "example-004", "example-006"]
 FIXED_NOW = dt.datetime(2026, 11, 30, 12, 0, 0, tzinfo=dt.UTC)
@@ -485,3 +485,81 @@ def test_summarize_three_groups(dataset: Dataset, tmp_path, capsys) -> None:
     assert [r["system"] for r in rows] == ["v0-closed-book", "top-k", "agent"]
     assert captured.err.count("\n| ") == 3
     assert main(["summarize", paths[0], "--input-price", "2"]) == 2
+
+
+# --- T46：作答途中中止時保留已完成題目的輸出 ---
+
+
+@pytest.fixture
+def flaky() -> Flaky:
+    FLAKY.calls = 0
+    return FLAKY
+
+
+def test_aborted_agent_keeps_completed_questions(
+    dataset: Dataset, flaky: Flaky
+) -> None:
+    agent, _ = make_agent()
+    with pytest.raises(AnswerAborted) as exc:
+        run(dataset, agent, retrieve=flaky)
+    assert isinstance(exc.value, AnswerError)
+    report = exc.value.report
+    json.dumps(report, ensure_ascii=False)
+    assert report["format"] == AGENT_FORMAT
+    assert [r["id"] for r in report["results"]] == ["example-001"]
+    assert report["aborted"]["id"] == "example-003"
+    assert report["aborted"]["variant"] == "clear"
+    assert "格式不對" in report["aborted"]["reason"]
+    summary = report["summary"]
+    assert summary["questions"] == len(DEV_READY)
+    assert (summary["answers"], summary["errors"]) == (1, 0)
+    # 中止那一題已送出的回合不記錄：token 只有第一題的
+    assert summary["prompt_tokens"] == report["results"][0]["prompt_tokens"] > 0
+    assert summary["retrieval_calls"]["total"] == 1
+
+
+def test_aborted_agent_is_none_when_run_completes(dataset: Dataset) -> None:
+    agent, _ = make_agent()
+    assert run(dataset, agent)["aborted"] is None
+
+
+def test_aborted_agent_cli_writes_completed_and_exits_2(
+    tmp_path, capsys, flaky: Flaky
+) -> None:
+    out = tmp_path / "ag.json"
+    code = main(
+        [
+            "agent",
+            str(EXAMPLE),
+            "--adapter",
+            "fake",
+            "--retriever",
+            FLAKY_SPEC,
+            "--top-k",
+            "3",
+            "--text-layers",
+            TEXT_LAYERS,
+            "--out",
+            str(out),
+        ]
+    )
+    assert code == 2
+    report = json.loads(out.read_text(encoding="utf-8"))
+    assert report["format"] == AGENT_FORMAT
+    assert [r["id"] for r in report["results"]] == ["example-001"]
+    assert report["aborted"]["id"] == "example-003"
+    assert "作答中止於 example-003（clear）" in capsys.readouterr().err
+
+
+def test_aborted_output_is_rejected_by_summarize_run(
+    dataset: Dataset, flaky: Flaky
+) -> None:
+    agent, _ = make_agent()
+    with pytest.raises(AnswerAborted) as exc:
+        run(dataset, agent, retrieve=flaky)
+    with pytest.raises(SummaryError, match="中止於 example-003"):
+        summarize_run(exc.value.report)
+    # 沒有 aborted 欄位的舊輸出當成正常跑完
+    old = run(dataset, make_agent()[0])
+    del old["aborted"]
+    assert summarize_run(old)["answers"] == len(DEV_READY)

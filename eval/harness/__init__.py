@@ -3,7 +3,7 @@
 用法見同目錄的 README.md；格式依 docs/adr/0001-eval-dataset-format.md。
 """
 
-from .answer import AnswerConfig, AnswerError, run_answers
+from .answer import AnswerAborted, AnswerConfig, AnswerError, run_answers
 from .evaluate import (
     ChunkProvider,
     EvalConfig,
@@ -45,6 +45,7 @@ __all__ = [
     "QUOTAS",
     "SCHEMA_VERSION",
     "THRESHOLDS",
+    "AnswerAborted",
     "AnswerConfig",
     "AnswerError",
     "ChunkProvider",

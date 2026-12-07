@@ -20,7 +20,11 @@
 - 輸出含模型的回答，一律放 `data/`（不進版控）；`experiments/` 只寫位置與設定雜湊。
 - 輸出不含參考答案與判定要點：T20 的評分另外對照評測集。
 - 單題生成失敗（`GenerationError`）不中斷：該題記下錯誤訊息，其餘照跑。
-  檢索結果格式不對、取不到文字層、位置與文字層不符則是設定問題，整次丟 `AnswerError`。
+  檢索結果格式不對、取不到文字層、位置與文字層不符則是設定問題，停止作答（T46）：
+  丟 `AnswerAborted`（`AnswerError` 的子類別），例外的 `report` 是已完成題目的輸出，
+  最上層的 `aborted` 記下中止的題目、查詢版本與原因。中止的那一題不列入 `results`，
+  `summary` 只統計已完成的題目（`summary.questions` 仍是選到的總題數）。
+  正常跑完時 `aborted` 是 `None`；沒有這個欄位的舊輸出檔當成正常跑完。
 - `oracle` 沒有必要段落可放的題目（無答案題、位置沒有範圍的 draft 題）不作答，
   列在 `summary.excluded`：把它們改成閉卷作答會換成另一種 prompt，就不是同一個對照組了。
 """
@@ -72,7 +76,26 @@ SAMPLING_PARAMS = ("temperature", "top_p", "top_k", "seed")
 
 
 class AnswerError(ValueError):
-    """無法開始作答：設定不對，或生成器沒有固定的取樣參數。"""
+    """無法作答：設定不對、生成器沒有固定的取樣參數，或作答途中遇到設定問題。"""
+
+
+class AnswerAborted(AnswerError):
+    """作答途中停止（T46）：`report` 是已完成題目的輸出，`aborted` 欄位記下中止的位置。
+
+    `answer` 與 `agent` 的 runner 共用。呼叫端照樣可以當成 `AnswerError` 處理；
+    要保留已花掉的用量時，把 `report` 寫出。
+    """
+
+    def __init__(self, message: str, report: dict[str, Any]) -> None:
+        super().__init__(message)
+        self.report = report
+
+
+def aborted_json(
+    question_id: str, variant: str | None, error: Exception
+) -> dict[str, Any]:
+    """輸出最上層的 `aborted` 欄位：中止的題目 ID、查詢版本與原因（錯誤訊息）。"""
+    return {"id": question_id, "variant": variant, "reason": str(error)}
 
 
 @dataclass(frozen=True)
@@ -320,6 +343,10 @@ def run_answers(
     - `text_layers`：`top-k` 與 `oracle` 取段落原文用的文字層。
     - `now` 只用來產生 `created_at`，測試可以傳入固定的時間。
     - `timer` 用來量 `top-k` 每題的檢索耗時（秒），測試可以傳入固定的值。
+
+    作答途中遇到設定問題（檢索結果格式不對、取不到文字層、範圍或 check 與文字層不符）時
+    停止作答，丟 `AnswerAborted`：`report` 是已完成題目（以題目與查詢版本為單位）的輸出，
+    `aborted` 記下中止的位置。作答開始前的設定錯誤仍然是一般的 `AnswerError`。
     """
     config = config or AnswerConfig()
     if config.contexts == TOP_K and retrieve is None:
@@ -335,51 +362,27 @@ def run_answers(
     results: list[dict[str, Any]] = []
     skipped: list[dict[str, str]] = []
     excluded: list[dict[str, str]] = []
+    aborted: dict[str, Any] | None = None
     for question in questions:
-        oracle: list[_Slot] = []
-        if config.contexts == ORACLE:
-            assert text_layers is not None
-            found = _oracle_slots(question, text_layers)
-            if isinstance(found, str):
-                excluded.append({"id": question.id, "reason": found})
-                continue
-            oracle = found
-        for variant in config.variants:
-            text = getattr(question, VARIANTS[variant])
-            if not text:
-                # 例如沒有英文版的題目：不計入，但列出來，題數才對得起來
-                skipped.append({"id": question.id, "variant": variant})
-                continue
-            slots = oracle
-            retrieval_latency = None
-            if config.contexts == TOP_K:
-                assert retrieve is not None and config.top_k is not None
-                started = timer()
-                slots = _retrieve_slots(retrieve, text, config.top_k, question.id)
-                retrieval_latency = timer() - started
-            contexts = _contexts(slots, text_of, question.id)
-            try:
-                outcome = _answer_json(generator.generate(text, contexts))
-            except GenerationError as error:
-                outcome = _failed_json(error)
-            results.append(
-                {
-                    "id": question.id,
-                    "type": question.type,
-                    "status": question.status,
-                    "variant": variant,
-                    "question": text,
-                    "contexts": [
-                        slot.to_json(marker)
-                        for marker, slot in enumerate(slots, start=1)
-                    ],
-                    **outcome,
-                    "retrieval_latency_s": retrieval_latency,
-                }
+        try:
+            _answer_question(
+                question,
+                generator,
+                config,
+                retrieve=retrieve,
+                text_layers=text_layers,
+                text_of=text_of,
+                timer=timer,
+                results=results,
+                skipped=skipped,
+                excluded=excluded,
             )
+        except _Stopped as stopped:
+            aborted = aborted_json(question.id, stopped.variant, stopped.error)
+            break
 
     clock = now or (lambda: dt.datetime.now(dt.UTC))
-    return {
+    report = {
         "format": ANSWER_FORMAT,
         "created_at": clock().isoformat(timespec="seconds"),
         "system": config.system,
@@ -389,9 +392,88 @@ def run_answers(
         "generator": dict(description),
         "config": settings,
         "config_hash": config_hash(settings),
+        "aborted": aborted,
         "summary": _summarize(len(questions), results, skipped, excluded),
         "results": results,
     }
+    if aborted is not None:
+        raise AnswerAborted(aborted["reason"], report)
+    return report
+
+
+class _Stopped(Exception):
+    """一題作答途中遇到 `AnswerError`：帶著查詢版本與原本的錯誤，交給 `run_answers` 收尾。"""
+
+    def __init__(self, variant: str | None, error: AnswerError) -> None:
+        super().__init__(str(error))
+        self.variant = variant
+        self.error = error
+
+
+def _answer_question(
+    question: Question,
+    generator: Generator,
+    config: AnswerConfig,
+    *,
+    retrieve: Retriever | None,
+    text_layers: TextLayerProvider | None,
+    text_of: Callable[[str], str | None] | None,
+    timer: Callable[[], float],
+    results: list[dict[str, Any]],
+    skipped: list[dict[str, str]],
+    excluded: list[dict[str, str]],
+) -> None:
+    """一題的所有查詢版本；作答途中的 `AnswerError` 轉成 `_Stopped`。"""
+    variants = [
+        (variant, getattr(question, VARIANTS[variant])) for variant in config.variants
+    ]
+    oracle: list[_Slot] = []
+    if config.contexts == ORACLE:
+        assert text_layers is not None
+        try:
+            found = _oracle_slots(question, text_layers)
+        except AnswerError as error:
+            # 段落對所有查詢版本共用；記成下一個要作答的版本
+            first = next((variant for variant, text in variants if text), None)
+            raise _Stopped(first, error) from error
+        if isinstance(found, str):
+            excluded.append({"id": question.id, "reason": found})
+            return
+        oracle = found
+    for variant, text in variants:
+        if not text:
+            # 例如沒有英文版的題目：不計入，但列出來，題數才對得起來
+            skipped.append({"id": question.id, "variant": variant})
+            continue
+        slots = oracle
+        retrieval_latency = None
+        try:
+            if config.contexts == TOP_K:
+                assert retrieve is not None and config.top_k is not None
+                started = timer()
+                slots = _retrieve_slots(retrieve, text, config.top_k, question.id)
+                retrieval_latency = timer() - started
+            contexts = _contexts(slots, text_of, question.id)
+        except AnswerError as error:
+            raise _Stopped(variant, error) from error
+        try:
+            outcome = _answer_json(generator.generate(text, contexts))
+        except GenerationError as error:
+            outcome = _failed_json(error)
+        results.append(
+            {
+                "id": question.id,
+                "type": question.type,
+                "status": question.status,
+                "variant": variant,
+                "question": text,
+                "contexts": [
+                    slot.to_json(marker) for marker, slot in enumerate(slots, start=1)
+                ],
+                **outcome,
+                "retrieval_latency_s": retrieval_latency,
+            }
+        )
 
 
 def _retrieve_slots(

@@ -8,6 +8,7 @@ from typing import Any
 
 from eval.harness.validator import Report
 
+from . import retrievers
 from .fakes import DOC_1ST, DOC_2ND
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -103,3 +104,22 @@ def make_questions(counts: dict[str, int]) -> list[dict[str, Any]]:
             split = ("dev", "dev", "test")[index % 3]
             items.append(make_question(len(items) + 1, question_type, split))
     return items
+
+
+class Flaky:
+    """第 `bad_call` 次呼叫回傳格式不對的結果，其餘照 `lexical`（T46：作答途中中止）。"""
+
+    def __init__(self, bad_call: int = 2) -> None:
+        self.bad_call = bad_call
+        self.calls = 0
+
+    def __call__(self, query: str) -> list[dict[str, Any]]:
+        self.calls += 1
+        if self.calls == self.bad_call:
+            return [{"bad": 1}]
+        return retrievers.lexical(query)
+
+
+# 給指令列測試用（--retriever tests.eval_harness.support:FLAKY）；用前要把 calls 歸零
+FLAKY = Flaky()
+FLAKY_SPEC = "tests.eval_harness.support:FLAKY"
