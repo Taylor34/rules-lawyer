@@ -789,7 +789,10 @@ def _check_prices(args: argparse.Namespace) -> None:
 
 
 def _run_e2e(args: argparse.Namespace) -> int:
-    """作答、引用計分、彙總。作答的結束碼規則與 answer 相同。"""
+    """作答、引用計分、彙總。作答的結束碼規則與 answer 相同。
+
+    引用計分或彙總出錯時結束碼 2（與 cite 相同），作答輸出已經寫出，保留。
+    """
     try:
         _check_prices(args)
         dataset, report = _answer_report(args)
@@ -800,14 +803,19 @@ def _run_e2e(args: argparse.Namespace) -> int:
     out = args.out or ANSWER_OUT_DIR / default_out_name(report)
     _write_json(report, out)
     _print_answer_summary(report)
-    citations = score_citations(dataset, report)
-    result = e2e_report(
-        str(out),
-        report,
-        citations,
-        input_price=args.input_price,
-        output_price=args.output_price,
-    )
+    try:
+        citations = score_citations(dataset, report)
+        result = e2e_report(
+            str(out),
+            report,
+            citations,
+            input_price=args.input_price,
+            output_price=args.output_price,
+        )
+    except (CitationError, SummaryError, KeyError, ValueError) as error:
+        # 作答輸出已經寫出，保留；之後可以用 cite 重新計分
+        print(f"無法計分：{error}", file=sys.stderr)
+        return EXIT_USAGE
     _write_json(result, args.report or E2E_OUT_DIR / out.name)
     _print_e2e_table(result)
     return EXIT_INVALID if report["summary"]["errors"] else EXIT_OK

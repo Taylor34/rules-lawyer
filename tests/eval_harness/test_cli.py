@@ -1,10 +1,12 @@
-"""cli.py：`python -m eval.harness validate` 的輸出與結束碼。"""
+"""cli.py：`python -m eval.harness validate` 的輸出與結束碼；`e2e` 的引用計分出錯時的結束碼。"""
 
 import subprocess
 import sys
 
 import pytest
 
+import eval.harness.cli as cli
+from eval.harness.citations import CitationError
 from eval.harness.cli import main
 
 from .support import EXAMPLE, ROOT, example_text
@@ -126,3 +128,22 @@ def test_module_entry_point_runs_from_repo_root() -> None:
     assert result.returncode == 0, result.stderr
     assert "位置：已對照文字層檢查。" in result.stdout
     assert "結果：通過（0 個錯誤、0 個警告）" in result.stdout
+
+
+def test_e2e_citation_error_exits_with_2_and_keeps_answers(
+    tmp_path, monkeypatch, capsys
+) -> None:
+    def broken(*args, **kwargs):
+        raise CitationError("壞掉的引用計分")
+
+    monkeypatch.setattr(cli, "score_citations", broken)
+    answers = tmp_path / "answers.json"
+    e2e = tmp_path / "e2e.json"
+    args = ["e2e", str(EXAMPLE), "--adapter", "fake", "--out", str(answers)]
+    assert main([*args, "--report", str(e2e)]) == 2
+    err = capsys.readouterr().err
+    assert "無法計分：壞掉的引用計分" in err
+    assert "Traceback" not in err
+    # 作答輸出在計分之前已經寫出，保留；計分結果沒有寫
+    assert answers.exists()
+    assert not e2e.exists()

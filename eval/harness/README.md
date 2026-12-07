@@ -395,9 +395,9 @@ uv run python -m eval.harness cite tests/eval_harness/fixtures/example.toml data
 | `error` | 生成失敗，沒有回答 |
 
 - **引用正確率** = `correct` 的題數 ÷ 計分的題數。分母含 `error` 與 `none`：生成失敗或不引用都不算對。清楚版與模糊版分開彙總。
-- 無答案題（沒有必要段落）不計分，列在 `summary.excluded`（`unanswerable`）；必要段落的主要位置沒有範圍的 draft 題同樣排除（`no-range`）；對照組本來就不作答的題目也列進來，題數才對得起來。
+- 無答案題（沒有必要段落）不計分，列在 `summary.excluded`（`unanswerable`）；必要段落的主要位置或任一替代位置沒有範圍的 draft 題同樣排除（`no-range`）；對照組本來就不作答的題目也列進來，題數才對得起來。
 - **引用精確度**（`precision`，診斷用）：引用的段落中，和任何必要段落的主要或替代位置有重疊的比例。引用了正確段落、又多引用無關段落時，引用照樣算正確，精確度會變低。
-- **舊版段落**（`cited_old`）：有舊版段落的題目，記引用的段落是否找到任何一個舊版段落（門檻 1.0），用來看「引用了舊版」。
+- **舊版段落**（`cited_old`）：有舊版段落的題目，記引用的段落是否找到任何一個舊版段落（門檻 1.0），用來看「引用了舊版」。主要位置或任一替代位置沒有範圍的舊版段落不列入判斷，題目照常計分。
 - 評測集的 sha256 要和作答輸出記錄的相同（ADR-0001 第 10 節），題目依作答輸出的 split 與狀態選取；作答輸出的題目不在評測集裡時拒絕。
 - 結束碼：`0` 成功；`2` 不是 `answer` 或 `agent` 的輸出、sha256 不符、題目對不上、不是合法的 JSON，或單價只給一個。
 
@@ -438,7 +438,8 @@ uv run python -m eval.harness e2e tests/eval_harness/fixtures/example.toml --ada
 
 - 生成器用設定切換，不改程式：`--adapter`、`--model` 或 `--generator-config`（同 `answer`）。雲端 adapter 的前提與花費見上方「雲端 adapter」。
 - 作答與設定雜湊和 `answer` 相同：同樣的參數用 `answer` 跑再用 `cite` 計分，得到的是同一種輸出。
-- 結束碼同 `answer`：`0` 全部答完；`1` 有題目生成失敗（兩份輸出照寫）；`2` 參數或設定錯誤（不寫任何輸出）。
+- 結束碼同 `answer`：`0` 全部答完；`1` 有題目生成失敗（兩份輸出照寫）；`2` 參數或設定錯誤（不寫任何輸出），或引用計分與彙總出錯（stderr 印「無法計分：原因」，不寫 `--report`；這時作答輸出已經寫出，保留，修正後可以用 `cite` 重新計分）。
+- 引用計分排除的題目（`unanswerable`、`no-range`）同 `cite`：必要段落的主要位置或任一替代位置沒有範圍的 draft 題列為 `no-range`，不讓一題不完整的資料使整份無法計分。
 - `--split test` 和 `answer` 一樣必須明確指定，並在 stderr 提醒把這次執行記進實驗紀錄（ADR-0001 第 6 節）。test 只跑一次。
 - agent 組用 `agent` 作答後，再用 `cite` 計分。
 
