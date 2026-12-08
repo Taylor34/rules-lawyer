@@ -1,0 +1,149 @@
+# Warhammer 40,000 語料設定（草案）
+#
+# 狀態：T07 起草，T11（ingest）沿用，欄位名稱沒有更動。文件 ID 格式依 ADR-0001（見下方 id 的說明）。
+# ingest 讀哪些欄位、哪些欄位用來核對來源檔，見 src/rules_lawyer/ingest/corpus.py。
+# 本檔只記錄語料「在哪裡、是哪一版」，不含語料本身。語料放在 data_root 下，不進版控。
+# 檔案完整性：在 repo 根目錄執行 `cd data/w40k && sha256sum -c ../../corpora/w40k/SHA256SUMS`。
+# 選 TOML 而不是 YAML：Python 標準函式庫有 tomllib，讀設定不需要新增依賴。
+
+[corpus]
+name = "w40k"
+title = "Warhammer 40,000"
+language = "en"
+current_edition = "11th"
+data_root = "data/w40k"     # 相對於 repo 根目錄
+inventoried_at = "2026-11-12"
+
+# 切塊器 B（結構切塊）的設定：experiments/2026-11-24-chunking/README.md 2.3。
+#   heading_pattern  沒有 sections 的文件（PDF）用來認強制斷點的標題樣式，Python re，
+#                    以 re.search 對每一行（不含換行字元）比對，所以整行比對要自己帶 ^、$。
+#                    意思是：整行是全大寫的標題，後面接一個空白與「兩位數.兩位數」的條號，
+#                    行尾可以有一個 \x08。字串用 TOML 的 literal string（'''），反斜線照原樣傳給 re。
+#                    datasheet 有 sections，用段落的第一行當斷點，不用這個樣式。
+#   merge_sections   切塊器 B 的消融選項「合併 datasheet 的相鄰小區段」（A3，T32a）用的段落名單：
+#                    名單裡的 datasheet 段落第一行不當強制斷點，接在前一個有斷點的段落後面一起裝箱
+#                    （通常是 composition 到 attached_by 併成一組）。只看名稱、不看大小。
+#                    只在切塊時開啟這個選項（scripts/experiment_retrievers.py 的 s1_merge）才生效，
+#                    S1 不受影響。出處：experiments/2026-11-26-v3/README.md 8.3（Taylor 2026-11-26）。
+[chunking]
+heading_pattern = '''^(?:\d+\. )?[A-Z\[][A-Z0-9 \-‑\[\]'’,/&+:!?()]* \d{2}\.\d{2}\x08?$'''
+merge_sections = ["points", "transport", "leader", "attached_by"]
+
+# ---------------------------------------------------------------------------
+# 欄位說明（documents 與 csv_sources 共用）
+#   id             邏輯 ID，格式 <來源>:<種類>:<版次>。完整文件 ID 是 <id>@<version>，
+#                  例如 gw:rules-updates:11th@1.1（docs/adr/0001-eval-dataset-format.md 第 2 節）。
+#                  CSV 的每張 datasheet 由 T11 產生 <id_prefix>:<datasheet_id>@<快照目錄名>，這裡只放 id_prefix。
+#   kind           core_rules | rules_update（FAQ／勘誤）| datasheet
+#   edition        遊戲版次
+#   version        文件自身的版本標示；文件沒印時寫 PDF metadata 或上架日，並在 version_basis 說明依據
+#   effective_date 生效日（YYYY-MM-DD）；無法確認時留空字串，原因寫在 notes
+#   role           primary（現行有效）| distractor（已被取代，刻意保留來測版本過濾）
+#   superseded_by  被哪份文件取代（role = distractor 時必填）
+#   source_type    official | unofficial
+#   path           相對於 data_root
+# ---------------------------------------------------------------------------
+
+[[documents]]
+id = "gw:core-rules:11th"
+title = "Warhammer 40,000 Core Rules (11th edition)"
+kind = "core_rules"
+edition = "11th"
+version = "2026-06-01"
+version_basis = "PDF 未印版次。官方下載頁 created_at／last_updated 皆為 01/06/2026；PDF ModDate 2026-06-01 11:34:58 +01:00"
+effective_date = "2026-06-01"
+role = "primary"
+source_type = "official"
+format = "pdf"
+path = "official/40k_11th_core_rules.pdf"
+sha256 = "f6a2443a44627ac5f0ef08407d29aa5ec7e97339998f05bc35f3ae37bf276833"
+pages = 88
+source_url = "https://assets.warhammer-community.com/eng_01-06_warhammer40k_new40k_core_rules-was6fbu1ix-hfewhmxyiy.pdf"
+retrieved_at = "2026-11-12"
+notes = "Asana 附件與官方下載檔 sha256 相同。effective_date 取官方上架日，PDF 內沒有寫生效日"
+
+[[documents]]
+id = "gw:rules-updates:11th"
+title = "Universal Rules Updates (11th edition)"
+kind = "rules_update"
+edition = "11th"
+version = "1.1"
+version_basis = "PDF 內文標示 VERSION 1.1"
+effective_date = "2026-08-26"
+role = "primary"
+source_type = "official"
+format = "pdf"
+path = "official/40k_11th_universal_rules_updates.pdf"
+sha256 = "e9368c75bf4c9040fa978e7f792080e71d140997def77182dd41e71959185a72"
+pages = 1
+source_url = "https://assets.warhammer-community.com/eng_wh40k_core%26key_universal_rules_updates-lu3grocned-rphh78bl6k.pdf"
+retrieved_at = "2026-11-12"
+notes = "生效日依 PDF 內文 Legal for matched play from 26th August 2026。修改核心規則，是組合多條規則題目的來源"
+
+[[documents]]
+id = "gw:core-rules:10th"
+title = "Warhammer 40,000 Core Rules (10th edition)"
+kind = "core_rules"
+edition = "10th"
+version = "2023-05-31"
+version_basis = "PDF 未印版次。只有 PDF metadata：CreationDate／ModDate 2023-05-31 +01:00"
+effective_date = ""
+role = "distractor"
+superseded_by = "gw:core-rules:11th"
+source_type = "official"
+format = "pdf"
+path = "official/40k_10th_core_rules.pdf"
+sha256 = "4d0e8019cbfddd6f46781d5b4ed31d46fb21eb2d0d10a0f6fabefac0ce054364"
+pages = 60
+source_url = ""
+retrieved_at = "2026-11-12"
+notes = "來源是 T07 的 Asana 附件，官方下載頁已不再列出，原始 URL 不明。生效日未確認，所以留空"
+
+# Wahapedia 匯出 CSV。每個快照由 scripts/wahapedia_snapshot.py 下載，
+# 逐檔 sha256 記在 snapshots/<snapshot>.json（data/ 內 manifest.json 的副本）。
+# Wahapedia 會原地更新、不保留舊版：要更新就下載新快照並新增一筆，不要改既有的。
+
+[[csv_sources]]
+id_prefix = "wahapedia:11th"
+title = "Wahapedia data export (11th edition)"
+kind = "datasheet"
+edition = "11th"
+version = "2026-10-30 22:19:16"
+version_basis = "Last_update.csv"
+effective_date = ""
+role = "primary"
+source_type = "unofficial"
+format = "csv"
+delimiter = "|"
+encoding = "utf-8-sig"
+path = "wahapedia/11ed/20261030T221916"
+manifest = "corpora/w40k/snapshots/wahapedia-11ed-20261030T221916.json"
+factions = 25
+datasheets = 1513
+source_url = "https://wahapedia.ru/wh40k11ed/the-rules/data-export/"
+retrieved_at = "2026-11-12"
+attribution = "powered by Wahapedia"
+notes = "非官方轉錄，可能有錯字或轉錄錯誤，分析 failure case 時要和檢索、生成錯誤分開。effective_date 不適用（反映 Last_update 當下的官方資料）"
+
+[[csv_sources]]
+id_prefix = "wahapedia:10th"
+title = "Wahapedia data export (10th edition)"
+kind = "datasheet"
+edition = "10th"
+version = "2026-06-13 12:02:41"
+version_basis = "Last_update.csv"
+effective_date = ""
+role = "distractor"
+superseded_by = "wahapedia:11th"
+source_type = "unofficial"
+format = "csv"
+delimiter = "|"
+encoding = "utf-8-sig"
+path = "wahapedia/10ed/20260613T120241"
+manifest = "corpora/w40k/snapshots/wahapedia-10ed-20260613T120241.json"
+factions = 26
+datasheets = 1712
+source_url = "https://wahapedia.ru/wh40k10ed/the-rules/data-export/"
+retrieved_at = "2026-11-12"
+attribution = "powered by Wahapedia"
+notes = "10th 已停止更新（Last_update 停在 2026-06-13）。同名單位在 10th／11th 的數值不同，可以拿來出版本題"

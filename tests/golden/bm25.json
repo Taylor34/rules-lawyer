@@ -1,0 +1,405 @@
+{
+  "schema": 1,
+  "about": "BM25 的 golden：library 的輸出加上手算例子。由 notebooks/bm25.ipynb 產生。文件與查詢都是假資料，不對應任何語料。",
+  "library": "bm25s",
+  "package": "bm25s==0.3.16",
+  "numpy": "2.5.4",
+  "params": {
+    "method": "lucene",
+    "k1": 1.5,
+    "b": 0.75
+  },
+  "tokenizer": {
+    "function": "bm25s.tokenize",
+    "lower": true,
+    "token_pattern": "(?u)\\b\\w\\w+\\b",
+    "stopwords": [
+      "a",
+      "an",
+      "and",
+      "are",
+      "as",
+      "at",
+      "be",
+      "but",
+      "by",
+      "for",
+      "if",
+      "in",
+      "into",
+      "is",
+      "it",
+      "no",
+      "not",
+      "of",
+      "on",
+      "or",
+      "such",
+      "that",
+      "the",
+      "their",
+      "then",
+      "there",
+      "these",
+      "they",
+      "this",
+      "to",
+      "was",
+      "will",
+      "with"
+    ],
+    "stemmer": null
+  },
+  "atol": 1e-06,
+  "rules": {
+    "scores": "每個查詢對每一份文件的分數，順序同 docs",
+    "ranking": "分數大於 0 的文件索引（從 0 起算），依分數由高到低；0 分的不列入",
+    "doc_length": "拿掉停用詞之後的詞數"
+  },
+  "library_cases": {
+    "source": "bm25s 的 get_scores",
+    "docs_from": "tests/golden/cosine_topk.json",
+    "docs": [
+      "Honeybees collect nectar from flowers and store it in wax cells, where they fan it with their wings until the water evaporates and it thickens into honey.",
+      "Many fruit crops depend on bees and other insects to carry pollen from one blossom to the next.",
+      "Ant colonies divide labor among workers, soldiers, and a single egg-laying queen.",
+      "Ocean tides rise and fall mainly because the Moon's gravity pulls on the water, with a smaller contribution from the Sun.",
+      "During a full moon or new moon, the Sun and Moon line up and coastal towns see unusually high spring tides.",
+      "Surfers watch the wind and swell forecasts to decide which beach will have the best waves.",
+      "To fix a flat bicycle tire, remove the wheel, pry off the tire, find the puncture in the inner tube, and seal it with a patch.",
+      "A bicycle chain should be cleaned and oiled regularly so the gears shift smoothly.",
+      "Cycling to work is a cheap way to add exercise to a daily routine.",
+      "Sourdough bread rises slowly because wild yeast ferments the dough over many hours.",
+      "The piano has eighty-eight keys covering a little more than seven octaves.",
+      "Solar panels convert sunlight into electricity using layers of silicon."
+    ],
+    "queries": [
+      "How do bees turn nectar into honey?",
+      "What causes the tides in the ocean?",
+      "How can I repair a punctured bike tire?",
+      "bicycle tire",
+      "腳踏車的 chain 要怎麼保養？",
+      "蜜蜂怎麼釀蜜？"
+    ],
+    "query_tokens": [
+      [
+        "how",
+        "do",
+        "bees",
+        "turn",
+        "nectar",
+        "honey"
+      ],
+      [
+        "what",
+        "causes",
+        "tides",
+        "ocean"
+      ],
+      [
+        "how",
+        "can",
+        "repair",
+        "punctured",
+        "bike",
+        "tire"
+      ],
+      [
+        "bicycle",
+        "tire"
+      ],
+      [
+        "腳踏車的",
+        "chain",
+        "要怎麼保養"
+      ],
+      [
+        "蜜蜂怎麼釀蜜"
+      ]
+    ],
+    "scores": [
+      [
+        1.5076748132705688,
+        0.8352789878845215,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      [
+        0.0,
+        0.0,
+        0.0,
+        1.4217720031738281,
+        0.5755172967910767,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      [
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        1.1451436281204224,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      [
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        1.7399940490722656,
+        0.7149323225021362,
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      [
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.9364492297172546,
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      [
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ]
+    ],
+    "ranking": [
+      [
+        0,
+        1
+      ],
+      [
+        3,
+        4
+      ],
+      [
+        6
+      ],
+      [
+        6,
+        7
+      ],
+      [
+        7
+      ],
+      []
+    ]
+  },
+  "hand_cases": [
+    {
+      "id": "idf",
+      "note": "少見的詞權重高",
+      "source": "手算",
+      "docs": [
+        "Green tea tastes bitter.",
+        "Black tea needs hot water.",
+        "Jasmine tea smells sweet.",
+        "Coffee beans need hot water."
+      ],
+      "doc_tokens": [
+        [
+          "green",
+          "tea",
+          "tastes",
+          "bitter"
+        ],
+        [
+          "black",
+          "tea",
+          "needs",
+          "hot",
+          "water"
+        ],
+        [
+          "jasmine",
+          "tea",
+          "smells",
+          "sweet"
+        ],
+        [
+          "coffee",
+          "beans",
+          "need",
+          "hot",
+          "water"
+        ]
+      ],
+      "query": "jasmine tea",
+      "query_tokens": [
+        "jasmine",
+        "tea"
+      ],
+      "scores": [
+        0.150179,
+        0.135876,
+        0.657115,
+        0.0
+      ],
+      "ranking": [
+        2,
+        0,
+        1
+      ]
+    },
+    {
+      "id": "k1",
+      "note": "詞頻會飽和：同一個詞出現 1、2、4 次，文件長度相同",
+      "source": "手算",
+      "docs": [
+        "Rain fell on the quiet village streets today.",
+        "Rain and rain soaked the muddy village road.",
+        "Rain, rain, rain, rain flooded the bridge.",
+        "Sunshine dried the muddy village road quickly."
+      ],
+      "doc_tokens": [
+        [
+          "rain",
+          "fell",
+          "quiet",
+          "village",
+          "streets",
+          "today"
+        ],
+        [
+          "rain",
+          "rain",
+          "soaked",
+          "muddy",
+          "village",
+          "road"
+        ],
+        [
+          "rain",
+          "rain",
+          "rain",
+          "rain",
+          "flooded",
+          "bridge"
+        ],
+        [
+          "sunshine",
+          "dried",
+          "muddy",
+          "village",
+          "road",
+          "quickly"
+        ]
+      ],
+      "query": "rain",
+      "query_tokens": [
+        "rain"
+      ],
+      "scores": [
+        0.14267,
+        0.203814,
+        0.2594,
+        0.0
+      ],
+      "ranking": [
+        2,
+        1,
+        0
+      ]
+    },
+    {
+      "id": "b",
+      "note": "長文件被扣分：同一個詞各出現 1 次，文件長度 3、6、9",
+      "source": "手算",
+      "docs": [
+        "Paper lantern glows.",
+        "An old lantern hangs on the wooden garden gate.",
+        "A red lantern swings above the crowded night market food stalls.",
+        "Children chase bright kites on the windy hill."
+      ],
+      "doc_tokens": [
+        [
+          "paper",
+          "lantern",
+          "glows"
+        ],
+        [
+          "old",
+          "lantern",
+          "hangs",
+          "wooden",
+          "garden",
+          "gate"
+        ],
+        [
+          "red",
+          "lantern",
+          "swings",
+          "above",
+          "crowded",
+          "night",
+          "market",
+          "food",
+          "stalls"
+        ],
+        [
+          "children",
+          "chase",
+          "bright",
+          "kites",
+          "windy",
+          "hill"
+        ]
+      ],
+      "query": "lantern",
+      "query_tokens": [
+        "lantern"
+      ],
+      "scores": [
+        0.18409,
+        0.14267,
+        0.116465,
+        0.0
+      ],
+      "ranking": [
+        0,
+        1,
+        2
+      ]
+    }
+  ]
+}

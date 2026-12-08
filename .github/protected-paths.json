@@ -1,0 +1,13 @@
+{
+  "protected_paths": [
+    "eval/dataset/",
+    "tests/golden/",
+    "notebooks/"
+  ],
+  "bot_authors": [
+    {
+      "name": "Spark-of-Taylor",
+      "email": "355204558+Spark-of-Taylor@users.noreply.github.com"
+    }
+  ]
+}

@@ -1,0 +1,80 @@
+[project]
+name = "rules-lawyer"
+version = "0.1.0"
+description = "在有版本、有勘誤的規則文件中給出附引用的裁定（RAG 實驗場）"
+requires-python = ">=3.14,<3.15"
+dependencies = [
+  # 文字層解析器，版本固定，理由見 docs/adr/0001-eval-dataset-format.md
+  "pymupdf==2.1",
+  # retrieval 的向量運算（T27 起）。模型本身（FlagEmbedding、torch）不放進主依賴，放在 dependency group「model」
+  "numpy>=2.5",
+  # BM25（T21 選定，T26 起由 retrieval 使用）。版本固定，並與 tests/golden/bm25.json 記錄的版本一致；
+  # 升級時要重跑 notebooks/bm25.ipynb 重產 golden。選型見 experiments/2026-11-24-bm25-selection/
+  "bm25s==0.3.16",
+  # pgvector 的連線（T28 起由 retrieval 使用）。binary 版自帶 libpq，不必在系統安裝。
+  # 向量以 pgvector 的文字格式傳入，不另外依賴 pgvector-python。
+  "psycopg[binary]==3.3.9",
+  # 雲端生成 adapter（T37 起，rules_lawyer.generation.anthropic_api）。官方 SDK，版本固定；
+  # 2026-11-24 查證為 PyPI 最新版。這版的 messages.create 已沒有 temperature、top_p、top_k 參數。
+  "anthropic==2.13.0",
+  # MCP server（T42 起，rules_lawyer.mcp_server）。官方 Python SDK，版本固定；2026-11-30 查證為 PyPI 最新版
+  # （2026-10-02 發布，classifiers 列出 Python 3.14）。2.x 的 FastMCP 已改名為 mcp.server.mcpserver.MCPServer。
+  # mcp_server 也直接用到它的依賴 pydantic（工具參數的 Field）。
+  "mcp==2.3.0",
+]
+
+[dependency-groups]
+dev = [
+  "pytest>=9.2",
+  "ruff>=0.17.4",
+]
+# notebooks/ 用（T14 起）：ranx 是評分指標的對照 library，會帶進 numba。
+# 不放進 dev，CI 的 uv sync 不會安裝；本機用 uv sync --group notebook。
+notebook = [
+  "ipykernel>=7.4.0",
+  "nbconvert>=7.17.2",
+  "ranx>=0.3.21",
+]
+# 模型推論用（embedding、之後的 reranker），只在本機 GPU 跑：torch 加 CUDA 套件有數 GB，CI 沒有 GPU。
+# 不放進 dev，CI 的 uv sync 不會安裝；本機用 uv run --group model ...（或 uv sync --group model）。
+# 版本固定，並與 tests/golden/ 的 golden 記錄的版本一致；間接依賴（transformers 等）由 uv.lock 鎖住。
+# 升級時要重產 golden（scripts/make_sparse_golden.py --force、notebooks/cosine.ipynb）。
+model = [
+  "FlagEmbedding==1.4.2",
+  "torch==2.15.0",
+]
+
+[build-system]
+requires = ["uv_build>=0.13.7,<0.14.0"]
+build-backend = "uv_build"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+# 預設不選 corpus 測試（要讀 data/ 的真實語料、跑數分鐘）；指令列另給 -m corpus 時會取代這個 -m。
+addopts = ["--import-mode=importlib", "-m", "not corpus"]
+# 評測框架放在 eval/harness/，不在 src/ 的套件內；把 repo 根目錄加進 sys.path，
+# 測試才能 import eval.harness（指令列用 python -m 時，目前目錄本來就在 sys.path）。
+pythonpath = ["."]
+# model：需要 FlagEmbedding 與 GPU 的模型整合測試，只在本機跑（CI 沒裝 FlagEmbedding，會自動 skip）。
+# 本機：uv run --group model pytest -m model
+# corpus：需要 data/ 的真實文字層（與 tokenizer）的檢查，只在本機跑。
+# 本機：uv run --group model pytest -m corpus
+markers = [
+  "model: 需要模型與 GPU 的整合測試，只在本機跑",
+  "corpus: 需要 data/ 真實語料的檢查，只在本機跑，預設不選",
+]
+
+[tool.ruff]
+target-version = "py314"
+extend-exclude = ["notebooks"]
+
+[tool.ruff.per-file-target-version]
+# 這兩處由系統 python3 直接執行（不經 uv 環境），不能用 3.14 才有的語法，
+# 否則 ruff format／UP 規則可能改寫出舊版 Python 無法執行的程式碼。
+"docs/index.py" = "py39"
+"scripts/**/*.py" = "py39"
+
+[tool.ruff.lint]
+# ruff 預設規則（E4、E7、E9、F）再加上 W、I、B、UP。
+# 不啟用 E501：行長交給 ruff format 處理，中文註解與字串不強制斷行。
+select = ["E4", "E7", "E9", "F", "W", "I", "B", "UP"]

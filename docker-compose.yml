@@ -1,0 +1,41 @@
+# 本機開發用服務。連接埠與密碼由 .env 設定（複製 .env.example 為 .env 後修改）。
+#   啟動：docker compose up -d
+#   狀態：docker compose ps（STATUS 顯示 healthy 才算就緒）
+
+name: rules-lawyer
+
+services:
+  pgvector:
+    # 固定 pgvector 與 PostgreSQL 主版本；升級時改這裡並重新驗證。
+    image: pgvector/pgvector:0.8.7-pg18-trixie
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-rules_lawyer}
+      POSTGRES_DB: ${POSTGRES_DB:-rules_lawyer}
+      # 未設定或為空時直接失敗，避免用預設密碼啟動。
+      # 密碼只在 volume 為空、第一次初始化時寫入資料庫；之後改 .env 不會改到資料庫
+      # （改密碼的方式見 .env.example）。兩者不一致時 healthcheck 登入失敗，狀態為 unhealthy。
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?請在 .env 設定 POSTGRES_PASSWORD（第一次 up 前設定，見 .env.example）}
+      # 初始化時讓容器內 127.0.0.1／::1 的 TCP 連線也要密碼（image 預設為 trust），
+      # healthcheck 才能真的檢查 .env 的密碼。只在第一次初始化時生效。
+      POSTGRES_INITDB_ARGS: --auth-host=scram-sha-256
+    ports:
+      # 只綁 127.0.0.1，不對外開放。
+      - "127.0.0.1:${PGVECTOR_PORT:-5432}:5432"
+    volumes:
+      # PostgreSQL 18 起，image 的 PGDATA 在 /var/lib/postgresql/18/docker，
+      # volume 掛在上一層 /var/lib/postgresql（掛在 .../data 會無法啟動）。
+      - pgvector-data:/var/lib/postgresql
+    healthcheck:
+      # 經 TCP 127.0.0.1，以 .env 的使用者、資料庫、密碼實際登入並查詢：
+      # - 初始化期間 entrypoint 起的暫時 server 只聽 unix socket，走 TCP 才不會提早判定 healthy。
+      # - 密碼與資料庫不一致時登入失敗，狀態為 unhealthy，不會悄悄沿用舊密碼。
+      test: ["CMD-SHELL", "PGPASSWORD=\"$${POSTGRES_PASSWORD}\" psql -X -w -h 127.0.0.1 -U \"$${POSTGRES_USER}\" -d \"$${POSTGRES_DB}\" -tAq -c 'SELECT 1' > /dev/null"]
+      interval: 5s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
+      start_interval: 1s
+
+volumes:
+  pgvector-data:

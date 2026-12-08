@@ -1,0 +1,162 @@
+{
+  "source": "wahapedia",
+  "source_type": "unofficial",
+  "edition": "10th",
+  "base_url": "https://wahapedia.ru/wh40k10ed/",
+  "last_update": "2026-06-13 12:02:41",
+  "downloaded_at": "2026-11-12T06:56:47Z",
+  "tool": "scripts/wahapedia_snapshot.py v1",
+  "counts": {
+    "factions": 26,
+    "datasheets": 1712
+  },
+  "files": [
+    {
+      "name": "Export Data Specs.xlsx",
+      "url": "https://wahapedia.ru/wh40k10ed/Export%20Data%20Specs.xlsx",
+      "bytes": 24811,
+      "sha256": "23c6346fa1bc1d18410b8696c0cd2fb78e1f6b2cb1ee42113bfb709a3993179d",
+      "rows": null
+    },
+    {
+      "name": "Abilities.csv",
+      "url": "https://wahapedia.ru/wh40k10ed/Abilities.csv",
+      "bytes": 199490,
+      "sha256": "7bcd46ac51565119ab26f2457aa3806b037db9fd87ee2564ef2b07d998caef1e",
+      "rows": 90
+    },
+    {
+      "name": "Datasheets.csv",
+      "url": "https://wahapedia.ru/wh40k10ed/Datasheets.csv",
+      "bytes": 896626,
+      "sha256": "33b23bc06fcfb87bca3b60d2ba811849d0cc826fffdf5553321437d2a143a4d6",
+      "rows": 1712
+    },
+    {
+      "name": "Datasheets_abilities.csv",
+      "url": "https://wahapedia.ru/wh40k10ed/Datasheets_abilities.csv",
+      "bytes": 1007290,
+      "sha256": "6328d78850cfea5840071fcafaf98a264c8b3ac9ef1b55752367dbddbdb20a6f",
+      "rows": 7158
+    },
+    {
+      "name": "Datasheets_detachment_abilities.csv",
+      "url": "https://wahapedia.ru/wh40k10ed/Datasheets_detachment_abilities.csv",
+      "bytes": 363282,
+      "sha256": "25dd3082bebd92fa8df5688dc18dc633a546107aa3905f3cf202685e0dddd4bd",
+      "rows": 16511
+    },
+    {
+      "name": "Datasheets_enhancements.csv",
+      "url": "https://wahapedia.ru/wh40k10ed/Datasheets_enhancements.csv",
+      "bytes": 289608,
+      "sha256": "f93e6297402dbf65bf420f475671fa8fab5471ae1f002ba59db863805fcb6717",
+      "rows": 11583
+    },
+    {
+      "name": "Datasheets_keywords.csv",
+      "url": "https://wahapedia.ru/wh40k10ed/Datasheets_keywords.csv",
+      "bytes": 469748,
+      "sha256": "3169e6aebbde9e3be3ede491bcc1c3b2af7213de1d44a4ae48b47e0fd2318179",
+      "rows": 15877
+    },
+    {
+      "name": "Datasheets_leader.csv",
+      "url": "https://wahapedia.ru/wh40k10ed/Datasheets_leader.csv",
+      "bytes": 42223,
+      "sha256": "dd0402011cc1506ecbefdac431f8116687afb718e4d5dad309f7337e51c59aab",
+      "rows": 1918
+    },
+    {
+      "name": "Datasheets_models.csv",
+      "url": "https://wahapedia.ru/wh40k10ed/Datasheets_models.csv",
+      "bytes": 110557,
+      "sha256": "0228c66ef0fcb41c41296a61cd68d638642f8c3d17a77785b79eec1724701eb3",
+      "rows": 1817
+    },
+    {
+      "name": "Datasheets_models_cost.csv",
+      "url": "https://wahapedia.ru/wh40k10ed/Datasheets_models_cost.csv",
+      "bytes": 57410,
+      "sha256": "3dcfdb50b26e2d1a5e7f362fe8cbe04c0502ea8f77b36845a3c769b6fac964d1",
+      "rows": 2136
+    },
+    {
+      "name": "Datasheets_options.csv",
+      "url": "https://wahapedia.ru/wh40k10ed/Datasheets_options.csv",
+      "bytes": 384525,
+      "sha256": "940314465ff7e753d15e0cdb60bda6d4634fb40e6beb6b42a83349e2329f7990",
+      "rows": 2832
+    },
+    {
+      "name": "Datasheets_stratagems.csv",
+      "url": "https://wahapedia.ru/wh40k10ed/Datasheets_stratagems.csv",
+      "bytes": 2277806,
+      "sha256": "8a221747a6514cd5a7aea7ce7a81794d0b30d996372fa30e966ca94605b932d5",
+      "rows": 91111
+    },
+    {
+      "name": "Datasheets_unit_composition.csv",
+      "url": "https://wahapedia.ru/wh40k10ed/Datasheets_unit_composition.csv",
+      "bytes": 88382,
+      "sha256": "58e75ff8ff632a7ccf19af09652c604f4527efa4e0966f1fa3566f6237ad6bd0",
+      "rows": 2168
+    },
+    {
+      "name": "Datasheets_wargear.csv",
+      "url": "https://wahapedia.ru/wh40k10ed/Datasheets_wargear.csv",
+      "bytes": 654301,
+      "sha256": "0a122a4c2bda9747d561d87b2bed58292de8d5190b89c57f8c6becc00736f586",
+      "rows": 9355
+    },
+    {
+      "name": "Detachment_abilities.csv",
+      "url": "https://wahapedia.ru/wh40k10ed/Detachment_abilities.csv",
+      "bytes": 299211,
+      "sha256": "a130a79c41d69b2fc25826f3155b81dcb4070739c818df9a0efa9eb56584c506",
+      "rows": 284
+    },
+    {
+      "name": "Detachments.csv",
+      "url": "https://wahapedia.ru/wh40k10ed/Detachments.csv",
+      "bytes": 143719,
+      "sha256": "2920d57d4a80c66b74098ca66eee276c628e32c93c641690753923f047c8e8ea",
+      "rows": 261
+    },
+    {
+      "name": "Enhancements.csv",
+      "url": "https://wahapedia.ru/wh40k10ed/Enhancements.csv",
+      "bytes": 437366,
+      "sha256": "b08fafdbd11bff3a37762f1a0938b670de3c60b3698a7ac1cc600940f9c2efe5",
+      "rows": 927
+    },
+    {
+      "name": "Factions.csv",
+      "url": "https://wahapedia.ru/wh40k10ed/Factions.csv",
+      "bytes": 1955,
+      "sha256": "562f3f83aa09ed5bdfd160a79d0b734c6073818770c1d8807bcfd8fba1a3b9ef",
+      "rows": 26
+    },
+    {
+      "name": "Last_update.csv",
+      "url": "https://wahapedia.ru/wh40k10ed/Last_update.csv",
+      "bytes": 39,
+      "sha256": "d1c928b45e5d706971974c1f631a912449bcf3acc5848c6e67e53b4a9e08adc6",
+      "rows": 1
+    },
+    {
+      "name": "Source.csv",
+      "url": "https://wahapedia.ru/wh40k10ed/Source.csv",
+      "bytes": 9388,
+      "sha256": "f1be0d383554894aeb2fc25aacfb47fbfdedaa14bf392265c284ed0b0b0ad4ec",
+      "rows": 72
+    },
+    {
+      "name": "Stratagems.csv",
+      "url": "https://wahapedia.ru/wh40k10ed/Stratagems.csv",
+      "bytes": 1060678,
+      "sha256": "493599d1f979b27b4d174bfe5fde4f1d4a3dafcede926a9f08fea959411436ed",
+      "rows": 1482
+    }
+  ]
+}
